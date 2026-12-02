@@ -1782,7 +1782,7 @@ function goodbyeOnly(text) {
 // Longevity in hours only when a looked-up product's own data states it
 // (perfume regression 2026-12-02: "٨ ساعات وأكثر" invented). Other clauses
 // mentioning hours are removed; the sentence around them stays.
-const HOURS_RE = /[0-9٠-٩]+(?:\s*[-–—]\s*[0-9٠-٩]+)?\+?\s*(?:ساعة|ساعات|ساعه|hours?|hrs?)/i;
+const HOURS_RE = /[0-9٠-٩]+(?:\s*[-–—]\s*[0-9٠-٩]+)?\+?\s*(?:ساعة|ساعات|ساعه|hours?|hrs?)|(?:يمتد|يدوم|يثبت|يبقى|يستمر|تمتد|تدوم|تثبت|تبقى|lasts?)[^\n،,.]{0,25}(?:لأيام|أيام|ايام|يومين|for days)/i;
 function dropUnbackedHours(text, allowed) {
   const backed = [...(allowed || [])].filter(x => typeof x === 'string' && x.startsWith('longevity:')).join(' ');
   const toLatin = s => s.replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
@@ -1792,7 +1792,7 @@ function dropUnbackedHours(text, allowed) {
     if (n.length && n.every(x => toLatin(backed).includes(x))) return line;
     line = line.replace(/\s*\([^()]*\)/g, m => (HOURS_RE.test(m) ? '' : m));
     if (!HOURS_RE.test(line)) return line;
-    const parts = line.split(/(\s*[،,؛;]\s*|\s+—\s+)/);
+    const parts = line.split(/(\s*[،,؛;]\s*|\s+—\s+|\.\s+)/);
     const kept = [];
     for (let i = 0; i < parts.length; i += 2) if (!HOURS_RE.test(parts[i])) kept.push(parts[i], parts[i + 1] || '');
     return kept.join('').replace(/\(\s*\)/g, '').replace(/\s*[،,؛;—]\s*$/, '').replace(/\s{2,}/g, ' ').trim();
@@ -1847,6 +1847,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
   if (canAskLogin) system.push({ type: 'text', text: LOGIN_NOTE });
   else if (loginCandidate && loginSeen && !mem) system.push({ type: 'text', text: LOGIN_SEEN_NOTE });
   const tools = canAskLogin ? [...cat.TOOLS, LOGIN_TOOL] : cat.TOOLS;
+  let answerWithoutTools = false;
   const named = [];
   for (const m of [...convo].reverse()) {
     if (named.length >= 4) break;
@@ -1887,6 +1888,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
     convo.push({ role: 'assistant', content: [{ type: 'tool_use', id: 'auto_lookup', name: 'search_products', input: { query: named.join('، '), include_unavailable: true } }] });
     convo.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'auto_lookup', content: JSON.stringify(out) }] });
     if (sim && sim.count) {
+      answerWithoutTools = true;
       collectUrls(sim, allowed);
       sim.note = 'هذي أقرب العطور المتوفرة لنوتات العطر المرجعي، محسوبة مسبقاً. لو العطر المرجعي نفسه متوفر اعرضه أولاً، ثم أفضل بديلين من هنا. جاوب مباشرة بدون بحث إضافي.';
       convo.push({ role: 'assistant', content: [{ type: 'tool_use', id: 'similar_auto', name: 'search_products', input: { similar_notes: sim.reference_notes } }] });
@@ -1897,7 +1899,9 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
   let retriedEmpty = false;
   let loginPreText = '';
   for (let round = 0; ; round++) {
-    const last = round >= MAX_TOOL_ROUNDS;
+    // With the similar perfumes precomputed, the first round answers directly
+    // (one model call instead of three).
+    const last = round >= MAX_TOOL_ROUNDS || (round === 0 && answerWithoutTools);
     const params = {
       model: MODEL,
       max_tokens: 1200,
@@ -1922,12 +1926,13 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
       if (loginPreText && text && !text.includes(loginPreText.trim().slice(0, 40))) final = loginPreText.trim() + '\n\n' + text;
       // Rare: a round ends with no text at all. Retry once with tools off
       // instead of sending the shopper an empty bubble.
-      if (!final.trim() && !retriedEmpty && !last && response.stop_reason !== 'tool_use') {
+      if (!final.trim() && !retriedEmpty && response.stop_reason !== 'tool_use') {
         retriedEmpty = true;
         console.error('empty reply, retrying', storeId);
         convo.push({ role: 'assistant', content: response.content && response.content.length ? response.content : [{ type: 'text', text: '…' }] });
         convo.push({ role: 'user', content: 'كمّل ردك على سؤالي.' });
         round = MAX_TOOL_ROUNDS - 1;
+        answerWithoutTools = false;
         continue;
       }
       const done = finishToolReply(final || 'صار عندي تعليق بسيط، ممكن تعيد سؤالك؟ 🙂', allowed);
