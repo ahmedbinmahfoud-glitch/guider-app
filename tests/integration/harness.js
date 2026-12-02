@@ -250,6 +250,14 @@ srv.listen(8443, async () => {
   ok('tools: loop is capped and the last round disables tools', calls.length === 5 && calls[4].tool_choice && calls[4].tool_choice.type === 'none' && r.status === 200);
   ok('tools: unavailable shown only when asked', JSON.parse(calls[1].messages.at(-1).content[0].content).results[0].sizes[0].available === false);
   calls.length = 0;
+  global.fakeClaude = async (params) => { calls.push(params); return { usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: 'ثباته عالي، تقدر تتوقع ٨ ساعات وأكثر على البشرة، وفوحانه معتدل.\n- أو دو تواليت أخف (٤–٦ ساعات تقريباً).' }] }; };
+  r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'هلا' }, { role: 'assistant', content: 'هلا' }, { role: 'user', content: 'Baccarat Rouge 540' }], sessionId: 'session_regress_lang1' });
+  ok('language: a Latin perfume name in an Arabic chat is not a switch to English', !calls[0].system.some(b => /Reply entirely in English/.test(b.text)));
+  ok('longevity: hours not backed by product data are removed', r.body.reply === 'ثباته عالي، وفوحانه معتدل.\n- أو دو تواليت أخف.');
+  calls.length = 0;
+  r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'Do you have something like Aventus but cheaper?' }], sessionId: 'session_regress_lang2' });
+  ok('language: an English sentence switches to English', calls[0].system.some(b => /Reply entirely in English/.test(b.text)));
+  calls.length = 0;
   global.fakeClaude = async (params) => { calls.push(params); return calls.length === 1
     ? { usage: {}, stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'v1', name: 'search_products', input: { query: 'فيمتو' } }] }
     : { usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: 'فيمتو نافد حالياً' }] }; };
