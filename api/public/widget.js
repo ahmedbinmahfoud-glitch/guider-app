@@ -514,7 +514,7 @@
   }
 
   // Cart button (only when the server enables it for this session): one
-  // "add" button per product linked in the reply, then a checkout button.
+  // "add" button per product linked in the reply.
   function logCart(action, productId) {
     try {
       fetch(API + '/api/cart-event', {
@@ -522,13 +522,6 @@
         body: JSON.stringify({ sessionId: sessionId, productId: productId || null, action: action })
       }).catch(function() {});
     } catch (e) {}
-  }
-
-  function cartUrl() {
-    let base = '';
-    try { base = window.salla.config.get('store.url') || ''; } catch (e) {}
-    if (!base) base = location.origin + '/';
-    return base.replace(/\/?$/, '/') + 'cart';
   }
 
   function addCartButtons(text) {
@@ -544,7 +537,6 @@
     if (!items.length) return;
     const row = document.createElement('div');
     row.className = 'guider-cart';
-    let checkout = null;
     items.forEach(function(it) {
       const btn = document.createElement('button');
       btn.className = 'guider-choice';
@@ -556,13 +548,8 @@
         Promise.resolve(sallaCart.addItem({ id: Number(it.id), quantity: 1 })).then(function() {
           btn.textContent = '✓ انضاف للسلة';
           logCart('add', it.id);
-          if (!checkout) {
-            checkout = document.createElement('button');
-            checkout.className = 'guider-choice guider-checkout';
-            checkout.textContent = 'إتمام الطلب ←';
-            checkout.onclick = function() { logCart('checkout'); window.location.href = cartUrl(); };
-            row.appendChild(checkout);
-          }
+          // No in-chat checkout button (2026-12-02): 3 of 94 adding sessions
+          // used it; shoppers check out from the store's own cart.
         }).catch(function() {
           // e.g. the product needs an option chosen on its page
           btn.disabled = false;
