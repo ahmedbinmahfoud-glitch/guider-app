@@ -255,6 +255,43 @@ function customerWritesEnglish(messages) {
   return false;
 }
 
+// Ask-to-log-in (2026-12-02): a guest whose question needs their purchase
+// history gets a login button under the reply, at most once per session and
+// never again after that (shown, clicked or declined). The bot answers first
+// and adds one gentle sentence; it never asks for a phone number or email.
+const LOGIN_REASONS = ['past_order', 'reorder', 'order_status', 'personalize'];
+const LOGIN_TOOL = {
+  name: 'request_login',
+  description: 'يُظهر زر "تسجيل الدخول" تحت ردك (مرة وحدة بالجلسة). استخدمه فقط لما معرفة مشتريات الزبون السابقة تغيّر الجواب فعلاً.',
+  input_schema: {
+    type: 'object',
+    properties: { reason: { type: 'string', enum: LOGIN_REASONS, description: 'past_order: يشير لطلب سابق؛ reorder: يبي يعيد نفس الطلب؛ order_status: يسأل عن طلب؛ personalize: ترشيح يعتمد على اللي جربه قبل' } },
+    required: ['reason']
+  }
+};
+const LOGIN_NOTE = `🔐 الزبون زائر ومو مسجّل دخول، فما تشوف مشترياته. عندك أداة request_login تُظهر زر "تسجيل الدخول" تحت ردك — مرة وحدة بس.
+استخدمها فقط لما:
+- يشير لطلب أو شراء سابق ("نفس اللي أخذته"، "طلبي الأخير"، "وش اسم اللي جربته قبل")
+- يبي يعيد نفس طلبه، أو يسأل عن طلب سابق
+- يطلب ترشيح ومعرفة اللي جربه قبل تغيّر الجواب فعلاً ("أبي شي مختلف عن اللي جربته")
+لا تستخدمها لأي سؤال عام، ولا لمجرد إنه زائر.
+لما تستخدمها: جاوب أولاً بأفضل جواب تقدر عليه بدون تاريخه (أو اسأله سؤال واحد يساعدك)، ثم جملة وحدة لطيفة بالسبب، مثل: "لو تسجّل دخولك أقدر أشوف وش طلبت قبل وأرشّح لك على ذوقك 👌". لا تطلب رقم جوال أو إيميل أو أي بيانات، ولا تقول إنك شفت طلباته.`;
+const loginOffered = new Map(); // `${store}:${session}` -> ms (this instance)
+async function loginAlreadyOffered(storeId, sessionId) {
+  if (loginOffered.has(`${storeId}:${sessionId}`)) return true;
+  const r = await sb('GET', `/salla_events?select=id&store_id=eq.${encodeURIComponent(storeId)}` +
+    `&event_type=eq.widget.login_prompt&raw_payload->>session_id=eq.${encodeURIComponent(sessionId)}&limit=1`);
+  // Fail closed: if we can't tell, don't offer.
+  return !r.ok || (Array.isArray(r.data) && r.data.length > 0);
+}
+async function recordLoginPrompt(storeId, sessionId, reason) {
+  loginOffered.set(`${storeId}:${sessionId}`, Date.now());
+  const r = await sb('POST', '/salla_events', {
+    store_id: storeId, event_type: 'widget.login_prompt', raw_payload: { session_id: sessionId, reason }
+  }, 'return=minimal');
+  if (!r.ok) console.error('login prompt insert failed:', r.status);
+}
+
 function toolsEnabled(storeId) {
   return (process.env.TOOLS_STORES || '').split(',').map(x => x.trim()).filter(Boolean).includes(String(storeId));
 }
@@ -1634,7 +1671,7 @@ function finishToolReply(text, allowed) {
 // Tool mode: Claude calls search_products (up to 4 rounds), then answers.
 // Only product URLs returned by the tool survive in the reply.
 const MAX_TOOL_ROUNDS = 4;
-async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, page) {
+async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, page, guest) {
   const allowed = new Set();
   const texts = [];
 
@@ -1649,10 +1686,17 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
   const profile = await storeProfile(storeId);
   const cat = catalogFor(profile);
   for (const u of profile.allowedLinks || []) allowed.add(u);
-  const [mem] = await Promise.all([
+  // The login button is offered only to a shopper the widget reports as a
+  // guest (an older widget sends nothing: no offer), with no identity on
+  // record, once per session.
+  const loginCandidate = guest === true && typeof sessionId === 'string' && /^session_[\w]{6,60}$/.test(sessionId) &&
+    !sessionId.startsWith('session_regress_');
+  const [mem, , loginSeen] = await Promise.all([
     memory.forSession(storeId, sessionId, firstName).catch(err => { console.error('memory failed:', err.message); return null; }),
-    cat.load(storeId).catch(() => null)
+    cat.load(storeId).catch(() => null),
+    loginCandidate ? loginAlreadyOffered(storeId, sessionId).catch(() => true) : true
   ]);
+  const canAskLogin = loginCandidate && !loginSeen && !mem;
   const systemPrompt = profile.prompt;
   const system = [{ type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral' } }];
   if (mem) system.push({ type: 'text', text: mem.prompt });
@@ -1660,6 +1704,8 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
   if (m) m.cart_arm = arm;
   if (cartOn(arm)) system.push({ type: 'text', text: CART_NOTE });
   if (customerWritesEnglish(messages)) system.push({ type: 'text', text: ENGLISH_NOTE });
+  if (canAskLogin) system.push({ type: 'text', text: LOGIN_NOTE });
+  const tools = canAskLogin ? [...cat.TOOLS, LOGIN_TOOL] : cat.TOOLS;
   const named = [];
   for (const m of [...convo].reverse()) {
     if (named.length >= 4) break;
@@ -1701,7 +1747,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
       model: MODEL,
       max_tokens: 1200,
       system,
-      tools: cat.TOOLS,
+      tools,
       ...(last ? { tool_choice: { type: 'none' } } : {}),
       messages: convo
     };
@@ -1733,6 +1779,13 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
     const toolStart = Date.now();
     const results = await Promise.all(response.content.filter(b => b.type === 'tool_use').map(async b => {
       let out;
+      if (b.name === 'request_login') {
+        const reason = LOGIN_REASONS.includes(b.input && b.input.reason) ? b.input.reason : 'personalize';
+        if (!canAskLogin || (m && m.login_prompt)) return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify({ ok: false, note: 'الزر ظهر قبل؛ لا تذكر تسجيل الدخول مرة ثانية.' }) };
+        if (m) m.login_prompt = reason;
+        await recordLoginPrompt(storeId, sessionId, reason);
+        return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify({ ok: true, note: 'زر تسجيل الدخول بيظهر تحت ردك. كمّل جوابك الحين، وأضف جملة وحدة لطيفة بالسبب. لا تطلب أي بيانات.' }) };
+      }
       try { out = await cat.run(storeId, b.name, b.input, { sessionId, requestWhatsapp: profile.requestWhatsapp }); } catch (err) { out = { error: err.message }; }
       collectUrls(out, allowed);
       return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(out), ...(out && out.error ? { is_error: true } : {}) };
@@ -1958,11 +2011,30 @@ module.exports = async (req, res) => {
     return res.status(204).end();
   }
 
+  // Login button events from the widget: click, declined, completed (the
+  // shopper came back logged in). Session only; the prompt itself is
+  // recorded server-side when the bot offers it.
+  if (urlPath === '/api/login-event' && req.method === 'POST') {
+    if (!storeId) return res.status(403).json({ error: 'Forbidden origin' });
+    const { sessionId, action } = req.body || {};
+    const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    if (typeof sessionId !== 'string' || !/^session_[\w]{6,60}$/.test(sessionId) ||
+        !['click', 'declined', 'completed'].includes(action)) {
+      return res.status(400).json({ error: 'invalid' });
+    }
+    if (rateLimited(sessionId, ip)) return res.status(429).json({ error: 'rate limited' });
+    const r = await sb('POST', '/salla_events', {
+      store_id: storeId, event_type: 'widget.login_' + action, raw_payload: { session_id: sessionId }
+    }, 'return=minimal');
+    if (!r.ok) console.error('login event insert failed:', r.status);
+    return res.status(204).end();
+  }
+
   if (urlPath === '/api/index' && req.method === 'POST') {
     try {
       if (!storeId) return res.status(403).json({ error: 'Forbidden origin' });
 
-      const { messages, sessionId, firstName, ctx, page } = req.body;
+      const { messages, sessionId, firstName, ctx, page, guest } = req.body;
       if (!messages || !Array.isArray(messages)) {
         return res.status(400).json({ error: 'messages array required' });
       }
@@ -1991,7 +2063,7 @@ module.exports = async (req, res) => {
         };
       }
       const draft = tools
-        ? await chatWithTools(storeId, messages, sessionId, firstName, metrics, emit, page)
+        ? await chatWithTools(storeId, messages, sessionId, firstName, metrics, emit, page, guest)
         : await chatWithPromptCatalog(messages, metrics);
       // Deterministic dialect pass; every replacement is logged so the
       // violation rate can be tracked.
@@ -2009,7 +2081,8 @@ module.exports = async (req, res) => {
       // The final reply goes out before logging, so the shopper doesn't wait
       // for the database; the connection closes once the row is written.
       const cart = cartOn(metrics.cart_arm);
-      if (streaming) emit({ t: 'done', reply, cart });
+      const login = metrics.login_prompt ? { reason: metrics.login_prompt } : null;
+      if (streaming) emit({ t: 'done', reply, cart, login });
 
       // Regression replays (scripts/regression.js) are never logged.
       if (sessionId && !String(sessionId).startsWith('session_regress_')) {
@@ -2018,7 +2091,7 @@ module.exports = async (req, res) => {
 
       await contextSaved;
       if (streaming) return res.end();
-      return res.json({ reply, cart });
+      return res.json({ reply, cart, login });
     } catch (err) {
       console.error('Chat error:', err);
       if (res.headersSent) { res.write(JSON.stringify({ t: 'error' }) + '\n'); return res.end(); }

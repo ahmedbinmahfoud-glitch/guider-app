@@ -85,32 +85,39 @@
   // The first name is sent with each chat request so the bot can greet a
   // logged-in customer by name; the server never stores it.
   let firstName = null;
+  // The chat UI is built further down; Salla may be ready before that.
+  let uiReady = false, pendingResume = false;
+  // true/false once the Salla SDK has answered; undefined before that (the
+  // server then never offers the login button).
+  let isGuest;
   function identifyCustomer() {
     let customerId = null;
     try {
       const cfg = window.salla.config;
       const guest = typeof cfg.isGuest === 'function' ? cfg.isGuest() : true;
+      if (typeof cfg.isGuest === 'function') isGuest = guest;
       if (!guest) {
         customerId = cfg.get('user.id');
         const name = cfg.get('user.first_name') || cfg.get('user.name') || '';
         firstName = String(name).trim().split(/\s+/)[0] || null;
       }
     } catch (e) {}
-    if (!customerId) return;
+    if (!customerId) return Promise.resolve(false);
     const key = 'guider_identified_' + sessionId + '_' + customerId;
-    try { if (sessionStorage.getItem(key)) return; } catch (e) {}
-    fetch(API + '/api/identify', {
+    try { if (sessionStorage.getItem(key)) return Promise.resolve(true); } catch (e) {}
+    return fetch(API + '/api/identify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionId: sessionId, customerId: String(customerId) }),
       keepalive: true
     }).then(function(r) {
       if (r.ok) { try { sessionStorage.setItem(key, '1'); } catch (e) {} }
-    }).catch(function() {});
+      return r.ok;
+    }).catch(function() { return false; });
   }
   (function waitForSalla(attempt) {
     if (window.salla && typeof window.salla.onReady === 'function') {
-      window.salla.onReady(identifyCustomer);
+      window.salla.onReady(function() { identifyCustomer(); resumeAfterLogin(); watchLogin(); });
     } else if (attempt < 20) {
       setTimeout(function() { waitForSalla(attempt + 1); }, 500);
     }
@@ -483,6 +490,7 @@
   const bubbleClose = document.getElementById('guider-bubble-close');
   const messagesEl = document.getElementById('guider-messages');
   const input = document.getElementById('guider-input');
+  uiReady = true;
 
   function renderMarkdown(text) {
     let html = text;
@@ -568,6 +576,71 @@
     messagesEl.appendChild(row);
   }
 
+  // Login button (server decides when, at most once per session). The chat
+  // is saved before the theme's login modal opens, because a successful login
+  // usually reloads the page; after it the chat is restored and the bot is
+  // told the shopper is now logged in, so it can use their order history.
+  const RESUME_KEY = 'guider_resume_' + sessionId;
+  const RESUME_TTL_MS = 15 * 60 * 1000;
+  function logLogin(action) {
+    try {
+      fetch(API + '/api/login-event', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+        body: JSON.stringify({ sessionId: sessionId, action: action })
+      }).catch(function() {});
+    } catch (e) {}
+  }
+  function addLoginButtons() {
+    const ev = window.salla && window.salla.event;
+    if (!ev || typeof ev.dispatch !== 'function') return;
+    const row = document.createElement('div');
+    row.className = 'guider-cart';
+    const login = document.createElement('button');
+    login.className = 'guider-choice guider-checkout';
+    login.textContent = '🔐 تسجيل الدخول';
+    login.onclick = function() {
+      try { sessionStorage.setItem(RESUME_KEY, JSON.stringify({ messages: messages, ts: Date.now() })); } catch (e) {}
+      logLogin('click');
+      row.remove();
+      ev.dispatch('login::open');
+    };
+    const skip = document.createElement('button');
+    skip.className = 'guider-choice';
+    skip.textContent = 'لا، كمّل بدون';
+    skip.onclick = function() { logLogin('declined'); row.remove(); };
+    row.appendChild(login);
+    row.appendChild(skip);
+    messagesEl.appendChild(row);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+  let resumed = false;
+  function resumeAfterLogin() {
+    if (!uiReady) { pendingResume = true; return; }
+    if (resumed || isGuest !== false) return;
+    let saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem(RESUME_KEY) || 'null'); } catch (e) {}
+    if (!saved || !Array.isArray(saved.messages) || Date.now() - saved.ts > RESUME_TTL_MS) return;
+    resumed = true;
+    try { sessionStorage.removeItem(RESUME_KEY); } catch (e) {}
+    logLogin('completed');
+    if (!messages.length) {
+      saved.messages.forEach(function(msg) { addMessage(msg.content, msg.role); messages.push(msg); });
+    }
+    widget.classList.add('open');
+    fab.classList.add('hidden');
+    // The identity must be stored before the bot looks up the history.
+    Promise.resolve(identifyCustomer()).then(function() { sendMessage('سجّلت دخولي ✅'); });
+  }
+  // Some themes log in without a reload: catch the verified event too.
+  function watchLogin() {
+    try {
+      const auth = window.salla.event && window.salla.event.auth;
+      if (auth && typeof auth.onVerified === 'function') {
+        auth.onVerified(function() { identifyCustomer(); setTimeout(resumeAfterLogin, 300); });
+      }
+    } catch (e) {}
+  }
+
   function addMessage(text, role, opts) {
     const { text: cleanText, choices } = parseChoices(text);
     const div = document.createElement('div');
@@ -614,7 +687,7 @@
       const res = await fetch(`${API}/api/index`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages, sessionId, firstName, stream: true, ctx: visitContext(), page: location.pathname.slice(0, 200) })
+        body: JSON.stringify({ messages, sessionId, firstName, guest: isGuest, stream: true, ctx: visitContext(), page: location.pathname.slice(0, 200) })
       });
       if (res.ok) contextSent = true;
       const type = res.headers.get('content-type') || '';
@@ -629,6 +702,7 @@
       typing.remove();
       addMessage(reply, 'assistant', { cart: !!data.cart });
       messages.push({ role: 'assistant', content: reply });
+      if (data.login) addLoginButtons();
     } catch(e) {
       typing.remove();
       const live = messagesEl.querySelector('.guider-msg-ai.guider-live');
@@ -724,4 +798,5 @@
   document.getElementById('guider-close').onclick = closeWidget;
   document.getElementById('guider-send').onclick = () => sendMessage();
   input.onkeypress = e => { if (e.key === 'Enter') sendMessage(); };
+  if (pendingResume) resumeAfterLogin();
 })();
