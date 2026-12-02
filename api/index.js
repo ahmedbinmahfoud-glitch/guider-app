@@ -276,6 +276,9 @@ const LOGIN_NOTE = `🔐 الزبون زائر ومو مسجّل دخول، فم
 - يطلب ترشيح ومعرفة اللي جربه قبل تغيّر الجواب فعلاً ("أبي شي مختلف عن اللي جربته")
 لا تستخدمها لأي سؤال عام، ولا لمجرد إنه زائر.
 لما تستخدمها: جاوب أولاً بأفضل جواب تقدر عليه بدون تاريخه (أو اسأله سؤال واحد يساعدك)، ثم جملة وحدة لطيفة بالسبب، مثل: "لو تسجّل دخولك أقدر أشوف وش طلبت قبل وأرشّح لك على ذوقك 👌". لا تطلب رقم جوال أو إيميل أو أي بيانات، ولا تقول إنك شفت طلباته.`;
+// After the button was shown once: no second offer, but stay truthful that
+// a logged-in shopper's orders are visible.
+const LOGIN_SEEN_NOTE = `🔐 الزبون زائر، وزر تسجيل الدخول ظهر له قبل في هذي المحادثة. لا تعرضه مرة ثانية ولا تلحّ. لو سأل عن طلباته السابقة: قل بلطف إنك تقدر تشوفها لو سجّل دخوله في المتجر، وساعده بالموجود (وصفه للنكهة، أو تواصل الدعم لحالة طلب). لا تقول إنك ما ترتبط بحسابات المتجر.`;
 const loginOffered = new Map(); // `${store}:${session}` -> ms (this instance)
 async function loginAlreadyOffered(storeId, sessionId) {
   if (loginOffered.has(`${storeId}:${sessionId}`)) return true;
@@ -1705,6 +1708,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
   if (cartOn(arm)) system.push({ type: 'text', text: CART_NOTE });
   if (customerWritesEnglish(messages)) system.push({ type: 'text', text: ENGLISH_NOTE });
   if (canAskLogin) system.push({ type: 'text', text: LOGIN_NOTE });
+  else if (loginCandidate && loginSeen && !mem) system.push({ type: 'text', text: LOGIN_SEEN_NOTE });
   const tools = canAskLogin ? [...cat.TOOLS, LOGIN_TOOL] : cat.TOOLS;
   const named = [];
   for (const m of [...convo].reverse()) {

@@ -396,7 +396,8 @@ srv.listen(8443, async () => {
     db.conversations.at(-1).usage.login_prompt === 'reorder');
   lcalls.length = 0;
   r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'وطلبي الأخير؟' }], sessionId: 'session_login_guest1', guest: true });
-  ok('login: never offered twice in a session', !lcalls[0].tools.some(t => t.name === 'request_login') && !r.body.login);
+  ok('login: never offered twice in a session (but the bot knows it was shown)', !lcalls[0].tools.some(t => t.name === 'request_login') && !r.body.login &&
+    lcalls[0].system.some(b => b.text.includes('ظهر له قبل')));
   lcalls.length = 0;
   r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'أبي نفس طلبي الأخير' }], sessionId: 'session_login_member', guest: false });
   const r2 = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'أبي نفس طلبي الأخير' }], sessionId: 'session_login_oldwidget' });
