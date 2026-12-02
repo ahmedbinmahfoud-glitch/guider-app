@@ -306,11 +306,13 @@ function buildWholesaleLink(details) {
 }
 
 // ---------- Security ----------
-// Drip On runs on the Advanced Customization JS before the private app is
-// installed there, so its origins stay hardcoded and map to 'dripon'.
+// Drip On is installed (private app, Salla id 676367158) and normally
+// resolves through `stores`. These entries are the fallback if that lookup
+// fails, so the live widget keeps answering as the live store, never as the
+// old 'dripon' staging id (removed 2026-12-02).
 const STATIC_ORIGINS = {
-  'https://driponcoffeesa.com': 'dripon',
-  'https://www.driponcoffeesa.com': 'dripon'
+  'https://driponcoffeesa.com': '676367158',
+  'https://www.driponcoffeesa.com': '676367158'
 };
 
 // Extra origin → store mappings from env EXTRA_ORIGINS ("https://a.com=store,...").
@@ -757,7 +759,9 @@ async function handleStoreAuthorize(payload) {
   if (!r.ok) console.error('Store save failed:', r.status);
   else console.log('Store authorized:', storeId, storeName);
   storeOriginCache.at = 0;
-  if (r.ok) await syncStoreProducts(storeId);
+  // First sync: what fits in a few seconds inline (Salla waits for this
+  // webhook), the rest continues in chained runs.
+  if (r.ok) await syncStoreProducts(storeId, { budgetMs: 8000 });
 }
 
 // Salla access tokens live 14 days and Salla's review asks apps to refresh
@@ -867,20 +871,35 @@ async function storeToken(storeId) {
 
 // Pages through /products (max 60 per page). Products not seen in a complete
 // run are marked removed, never deleted.
-async function syncStoreProducts(storeId) {
+// Big catalogs (Nalo: ~2,300 products, ~40 pages) don't fit in one function
+// run (maxDuration 30 s), so a run stops after `budgetMs` and hands the next
+// page to a fresh invocation of /api/internal/sync (signed, see kickSync);
+// that one does the same until the last page, then marks removed products.
+// Small stores (Drip On: 4 pages) still finish inline, as before.
+const SYNC_CHUNK_MS = 20000;
+async function syncStoreProducts(storeId, opts = {}) {
   const token = await storeToken(storeId);
   if (!token) return { storeId, ok: false, reason: 'no token' };
-  const started = new Date().toISOString();
-  let page = 1, totalPages = 1, count = 0;
+  const t0 = Date.now();
+  const budgetMs = opts.budgetMs == null ? Infinity : opts.budgetMs;
+  const started = opts.started || new Date().toISOString();
+  const firstPage = opts.page || 1;
+  const perPage = opts.perPage || 60;
+  let page = firstPage, totalPages = Math.max(firstPage, opts.totalPages || 1), count = opts.count || 0;
   while (page <= totalPages && page <= 300) {
-    const res = await httpsGet('api.salla.dev', `/admin/v2/products?page=${page}&per_page=60`, {
+    if (page > firstPage && Date.now() - t0 > budgetMs) {
+      const kicked = await kickSync({ store: storeId, page, started, count, totalPages, perPage, attempt: 0 });
+      if (!kicked) await logSyncResult(storeId, { ok: false, count, reason: 'handoff failed at page ' + page });
+      return { storeId, ok: kicked, partial: true, nextPage: page, count };
+    }
+    const res = await httpsGet('api.salla.dev', `/admin/v2/products?page=${page}&per_page=${perPage}`, {
       'Authorization': `Bearer ${token}`, 'Accept': 'application/json', 'Accept-Language': 'ar'
     }).catch(err => ({ error: err.message }));
     if (!res || !Array.isArray(res.data)) {
       console.error('Product sync page failed:', storeId, page, (res && (res.error && (res.error.message || res.error))) || res && res.status);
-      return { storeId, ok: false, count, reason: 'page ' + page };
+      return { storeId, ok: false, count, failedPage: page, started, totalPages, perPage, reason: 'page ' + page };
     }
-    if (!await upsertProducts(res.data.map(p => mapProduct(storeId, p)))) return { storeId, ok: false, count, reason: 'upsert' };
+    if (!await upsertProducts(res.data.map(p => mapProduct(storeId, p)))) return { storeId, ok: false, count, failedPage: page, started, totalPages, perPage, reason: 'upsert' };
     count += res.data.length;
     totalPages = (res.pagination && res.pagination.totalPages) || 1;
     page++;
@@ -888,14 +907,85 @@ async function syncStoreProducts(storeId) {
   await sb('PATCH', `/products?store_id=eq.${encodeURIComponent(storeId)}&synced_at=lt.${encodeURIComponent(started)}&removed_at=is.null`,
     { removed_at: new Date().toISOString() });
   console.log('Product sync done:', storeId, count);
+  if (opts.chained) await logSyncResult(storeId, { ok: true, count, pages: totalPages });
   return { storeId, ok: true, count };
+}
+
+// A chained sync has no caller waiting for its result, so its outcome is
+// written to salla_events (counts only) for monitoring.
+async function logSyncResult(storeId, result) {
+  const r = await sb('POST', '/salla_events', {
+    store_id: String(storeId), event_type: result.ok ? 'catalog.sync_done' : 'catalog.sync_failed', raw_payload: result
+  }, 'return=minimal');
+  if (!r.ok) console.error('sync result log failed:', r.status);
+}
+
+// Signed hand-off between sync runs. The key is derived from the private
+// app's client secret (server-only); a signature is valid for 10 minutes.
+function syncSignature(job) {
+  const key = process.env.SALLA_PRIVATE_CLIENT_SECRET || process.env.SALLA_PRIVATE_WEBHOOK_SECRET || '';
+  return crypto.createHmac('sha256', 'guider-sync:' + key)
+    .update([job.store, job.page, job.started, job.count, job.totalPages, job.perPage, job.attempt, job.ts].join('|')).digest('hex');
+}
+function selfBaseUrl() {
+  if (process.env.VERCEL_ENV === 'production' && process.env.VERCEL_PROJECT_PRODUCTION_URL) return 'https://' + process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  return process.env.VERCEL_URL ? 'https://' + process.env.VERCEL_URL : null;
+}
+async function kickSync(job) {
+  const signed = { ...job, ts: Date.now() };
+  signed.sig = syncSignature(signed);
+  if (global.__guiderKick) return global.__guiderKick(signed); // integration tests
+  const base = selfBaseUrl();
+  if (!base) { console.error('sync hand-off: no deployment URL'); return false; }
+  const headers = { 'Content-Type': 'application/json' };
+  // Preview deployments sit behind Vercel deployment protection.
+  if (process.env.VERCEL_ENV !== 'production' && process.env.VERCEL_AUTOMATION_BYPASS_SECRET) {
+    headers['x-vercel-protection-bypass'] = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+  }
+  try {
+    const r = await fetch(base + '/api/internal/sync', { method: 'POST', headers, body: JSON.stringify(signed), signal: AbortSignal.timeout(8000) });
+    if (r.status !== 202) console.error('sync hand-off refused:', r.status);
+    return r.status === 202;
+  } catch (err) {
+    console.error('sync hand-off failed:', err.message);
+    return false;
+  }
+}
+function validSyncJob(j) {
+  if (!j || typeof j !== 'object' || typeof j.sig !== 'string' || !/^[0-9a-f]{64}$/.test(j.sig)) return false;
+  if (!/^\d{1,20}$/.test(String(j.store)) || !Number.isInteger(j.page) || j.page < 1 || j.page > 300) return false;
+  if (!Number.isInteger(j.ts) || Math.abs(Date.now() - j.ts) > 10 * 60 * 1000) return false;
+  if (!Number.isInteger(j.perPage) || j.perPage < 1 || j.perPage > 60) return false;
+  const expected = Buffer.from(syncSignature(j), 'hex'), got = Buffer.from(j.sig, 'hex');
+  return expected.length === got.length && crypto.timingSafeEqual(expected, got);
+}
+// Runs one chunk of a handed-off sync; retries a failed page twice.
+async function runSyncJob(j) {
+  const out = await syncStoreProducts(String(j.store), {
+    page: j.page, started: j.started, count: j.count, totalPages: j.totalPages, perPage: j.perPage, budgetMs: SYNC_CHUNK_MS, chained: true
+  });
+  if (!out.ok && out.failedPage) {
+    if ((j.attempt || 0) < 2) {
+      const kicked = await kickSync({ store: String(j.store), page: out.failedPage, started: out.started, count: out.count, totalPages: out.totalPages, perPage: out.perPage, attempt: (j.attempt || 0) + 1 });
+      if (kicked) return out;
+    }
+    await logSyncResult(j.store, { ok: false, count: out.count, reason: out.reason });
+  }
+  return out;
+}
+// Keeps the function alive after the 202 (Vercel); plain promise elsewhere.
+function inBackground(promise) {
+  try { require('@vercel/functions').waitUntil(promise); } catch (e) { /* tests / local */ }
+  return promise;
 }
 
 async function syncAllStores() {
   const r = await sb('GET', '/stores?select=salla_store_id&is_active=eq.true&access_token=not.is.null');
   if (!r.ok || !Array.isArray(r.data)) return [];
   const out = [];
-  for (const s of r.data) out.push(await syncStoreProducts(s.salla_store_id));
+  // Each store gets a share of the cron run; a big catalog continues in
+  // chained runs (see syncStoreProducts).
+  for (const s of r.data) out.push(await syncStoreProducts(s.salla_store_id, { budgetMs: 8000 }));
   return out;
 }
 
@@ -1955,6 +2045,16 @@ module.exports = async (req, res) => {
     }
   }
 
+  // Chained catalog sync (see syncStoreProducts). Signed by this deployment
+  // only; answers 202 at once and runs the chunk in the background.
+  if (urlPath === '/api/internal/sync' && req.method === 'POST') {
+    const job = req.body;
+    if (!validSyncJob(job)) return res.status(401).json({ error: 'Unauthorized' });
+    res.status(202).json({ accepted: true });
+    await inBackground(runSyncJob(job).catch(err => console.error('sync job failed:', err.message)));
+    return;
+  }
+
   if (urlPath === '/api/cron/refresh-tokens' && req.method === 'GET') {
     const result = await refreshExpiringTokens();
     result.sync = await syncAllStores();
@@ -1976,6 +2076,16 @@ module.exports = async (req, res) => {
 
   // Catalog enrichment (perfume metadata from product descriptions). Preview
   // deployments only, which Vercel protects with deployment authentication.
+  // Preview only (deployment-protected): run a store's catalog sync with a
+  // small page size and time budget, to exercise the chained hand-off.
+  if (urlPath === '/api/admin/sync' && req.method === 'POST') {
+    if (process.env.VERCEL_ENV !== 'preview') return res.status(404).json({ error: 'Not found' });
+    const { store, budgetMs, perPage } = req.body || {};
+    if (!/^\d{1,20}$/.test(String(store || ''))) return res.status(400).json({ error: 'store required' });
+    const out = await syncStoreProducts(String(store), { budgetMs: Math.max(0, Number(budgetMs) || 0), perPage: Math.min(60, Math.max(1, Number(perPage) || 60)) });
+    return res.status(out.ok ? 200 : 500).json(out);
+  }
+
   if (urlPath === '/api/admin/enrich' && req.method === 'POST') {
     if (process.env.VERCEL_ENV !== 'preview') return res.status(404).json({ error: 'Not found' });
     const { store, limit, all } = req.body || {};
