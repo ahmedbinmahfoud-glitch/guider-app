@@ -190,6 +190,34 @@ srv.listen(8443, async () => {
   ok('sync: paginated, both products stored', p1 && p2 && r.body.sync.find(x => x.storeId === 'S1').count === 2);
   ok('sync: fields mapped (price, stock, url, desc stripped)', p1.price === 52.9 && p1.is_available === true && p1.quantity === 12 && p1.url.endsWith('/p1') && p1.description === 'كولومبي كلاسيكي' && p2.is_available === false);
   ok('sync: metadata enrichment preserved', p1.metadata && p1.metadata.notes === 'keep me' && p1.name === 'هاسيندا ٢٥٠ جرام');
+  // Big catalog: the first sync stops after its time budget and hands the
+  // next page to a signed /api/internal/sync run, which chains to the end.
+  {
+    const realNow = Date.now; let offset = 0; Date.now = () => realNow() + offset;
+    const jobs = []; global.__guiderKick = job => { jobs.push(job); return true; };
+    const prevFake = global.fakeProducts;
+    db.products.push({ store_id: '4242', salla_product_id: '999', name: 'gone', synced_at: '2020-01-01T00:00:00Z', removed_at: null });
+    global.fakeProducts = (path) => {
+      const page = Number(new URL('http://x' + path).searchParams.get('page'));
+      offset += 9000; // every Salla page "takes" 9 s
+      return { data: [{ id: 4242000 + page, name: 'عطر ' + page, status: 'sale', is_available: true, price: { amount: page } }], pagination: { totalPages: 5 } };
+    };
+    r = await call(h, 'POST', '/api/salla/webhook', { authorization: 'Bearer privatesecret' }, { event: 'app.store.authorize', merchant: 4242, data: { access_token: 'AT42', refresh_token: 'RT', expires: 1800000000 } });
+    const got = () => db.products.filter(p => p.store_id === '4242' && p.salla_product_id !== '999').length;
+    ok('big sync: webhook answers after a short inline chunk and hands off', r.status === 200 && got() === 1 && jobs.length === 1 && jobs[0].page === 2);
+    const forged = { ...jobs[0], page: 3 };
+    r = await call(h, 'POST', '/api/internal/sync', {}, forged);
+    ok('big sync: tampered hand-off rejected', r.status === 401);
+    r = await call(h, 'POST', '/api/internal/sync', {}, jobs[0]);
+    await new Promise(res => setTimeout(res, 50));
+    ok('big sync: chained run accepted (202) and continues to the next hand-off', r.status === 202 && got() === 4 && jobs.length === 2 && jobs[1].page === 5);
+    r = await call(h, 'POST', '/api/internal/sync', {}, jobs[1]);
+    await new Promise(res => setTimeout(res, 50));
+    const gone = db.products.find(p => p.store_id === '4242' && p.salla_product_id === '999');
+    ok('big sync: all pages stored, removed products marked only at the end, result logged', got() === 5 && gone.removed_at &&
+      db.salla_events.some(e => e.store_id === '4242' && e.event_type === 'catalog.sync_done' && e.raw_payload.count === 5));
+    Date.now = realNow; global.__guiderKick = null; global.fakeProducts = prevFake;
+  }
   ok('sync: missing product marked removed, not deleted', p77 && p77.removed_at);
   r = await call(h, 'POST', '/api/salla/webhook', { authorization: 'Bearer privatesecret' }, { event: 'product.price.updated', merchant: 'S1', data: { id: 2, name: 'روينزوري كيلو', status: 'sale', is_available: true, quantity: 5, price: { amount: 99, currency: 'SAR' } } });
   ok('webhook product update upserts live', p2.price === 99 && p2.is_available === true);
