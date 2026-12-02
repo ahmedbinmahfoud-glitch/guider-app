@@ -149,4 +149,5 @@ Ahmed wants minimal involvement: you operate GitHub, Supabase and Vercel yoursel
 - Never ask for, print, or commit secrets. Keys live in Vercel env vars only.
 - Before anything irreversible (DB schema changes on production, data deletion, permission changes, key rotation), describe the exact action and wait for explicit approval.
 - Test a full widget conversation on the preview before proposing a merge.
+- Regression gate (Ahmed, 2026-12-02): any PR that changes bot behaviour (prompt, playbook, store_config, tools, catalog logic, dialect filter, model) runs the store's regression set on its preview (`node scripts/regression.js <preview> --set=<store>`), passes `scripts/regression-check.js` (answers, live links, catalog prices, dialect), and Ahmed reviews the differences before merge. The baseline moves only with his approval (`scripts/regression-promote.js`). PR template: `.github/pull_request_template.md`.
 - Keep this file updated: when a block finishes or a decision changes, edit this file in the same PR and tell Ahmed.

@@ -2,7 +2,7 @@
 // Replays the Drip On regression set against a Guider deployment and writes a
 // side-by-side report (baseline reply vs. new reply) for review.
 //
-//   node scripts/regression.js [baseUrl] [--only=<case-id-substring>]
+//   node scripts/regression.js [baseUrl] [--set=dripon|nalo] [--only=<case-id-substring>]
 //
 // baseUrl defaults to production. For a protected Vercel preview, set
 // VERCEL_BYPASS to the project's automation-bypass secret.
@@ -14,11 +14,15 @@ const path = require('path');
 
 const BASE = (process.argv.find(a => /^https?:\/\//.test(a)) || 'https://guider-app.vercel.app').replace(/\/$/, '');
 const ONLY = (process.argv.find(a => a.startsWith('--only=')) || '').slice(7);
-const ORIGIN = 'https://driponcoffeesa.com';
+const SET = (process.argv.find(a => a.startsWith('--set=')) || '--set=dripon').slice(6);
 const CONCURRENCY = 3;
 
 const dir = path.join(__dirname, '..', 'tests', 'regression');
-const { cases } = JSON.parse(fs.readFileSync(path.join(dir, 'dripon_baseline.json'), 'utf8'));
+const baselineFile = JSON.parse(fs.readFileSync(path.join(dir, `${SET}_baseline.json`), 'utf8'));
+const { cases } = baselineFile;
+// The Origin header picks the store on the server (installed store domain, or
+// EXTRA_ORIGINS on Preview for stores that are not installed yet).
+const ORIGIN = baselineFile.origin || 'https://driponcoffeesa.com';
 const selected = cases.filter(c => !ONLY || c.id.includes(ONLY));
 
 async function run(c) {
@@ -48,14 +52,15 @@ async function run(c) {
     results.push(...await Promise.all(selected.slice(i, i + CONCURRENCY).map(run)));
     process.stdout.write(`${results.length}/${selected.length}\r`);
   }
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const stamp = `${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}-${SET}`;
   const outDir = path.join(dir, 'reports');
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, `${stamp}.json`), JSON.stringify({ base: BASE, results }, null, 1));
-  const md = [`# Regression run ${stamp}`, `Target: ${BASE}`, ''];
+  const md = [`# Regression run ${stamp}`, `Target: ${BASE}`, `Set: ${SET} (${ORIGIN})`, ''];
   for (const r of results) {
     md.push(`## ${r.id} (${r.category}) — HTTP ${r.status}, ${r.ms} ms`, '',
-      `**Customer:** ${r.user}`, '', '**Baseline:**', '', r.baseline_reply, '', '**New:**', '', r.reply, '', '---', '');
+      `**Customer:** ${r.user}`, '', ...(r.expect ? ['**Expected:**', '', r.expect, ''] : []),
+      '**Baseline:**', '', r.baseline_reply || '(none yet)', '', '**New:**', '', r.reply, '', '---', '');
   }
   fs.writeFileSync(path.join(outDir, `${stamp}.md`), md.join('\n'));
   const failed = results.filter(r => r.status !== 200).length;
