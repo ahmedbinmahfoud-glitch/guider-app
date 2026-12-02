@@ -1754,6 +1754,22 @@ async function chatWithPromptCatalog(messages, m) {
 
 // Product links stay in the body; inside CHOICES a link would make the widget
 // drop the button, so links there are reduced to their text.
+// A short goodbye/thanks with no question gets a short goodbye back: product
+// lines, links and CHOICES are dropped (regression 2026-12-02: products were
+// pushed after "خلصت، شكراً").
+const CLOSING_RE = /^(?:(?:خلاص|خلصت|تمام|طيب|اوكي|أوكي|ok|okay)[،,\s]*)?(?:شكرا|شكراً|شكرًا|مشكور|مشكوره|مشكورة|تسلم|تسلمين|يعطيك العافيه|يعطيك العافية|الله يعطيك العافيه|الله يعطيك العافية|thanks|thank you|thx)(?:[\s،,!.🙏🌹❤️👍😊🙂]*(?:لك|كثير|جزيلا|جزيلاً|يا ?\S+)?)*[\s!.🙏🌹❤️👍😊🙂]*$|^(?:خلصت|بس كذا|بس كذا شكرا|خلاص كذا|مع السلامه|مع السلامة|باي|bye)[\s،,!.🙏🙂]*$/i;
+function isClosing(messages) {
+  const last = [...(messages || [])].reverse().find(m => m && m.role === 'user');
+  const t = last && typeof last.content === 'string' ? last.content.trim() : '';
+  return !!t && t.length <= 40 && !/[؟?]/.test(t) && CLOSING_RE.test(t.replace(/\s+/g, ' '));
+}
+function goodbyeOnly(text) {
+  const body = text.split('CHOICES:')[0];
+  const kept = body.split('\n').filter(l => !/\]\(https?:\/\//.test(l) && !/ريال|SAR/.test(l) && !/السلة|الزر تحت/.test(l));
+  const out = kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return out || 'العفو، بالعافية مقدماً 🙂 أنا هنا لو احتجت شي.';
+}
+
 function finishToolReply(text, allowed) {
   const cut = text.indexOf('CHOICES:');
   const body = cut === -1 ? text : text.slice(0, cut);
@@ -1870,7 +1886,8 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
         round = MAX_TOOL_ROUNDS - 1;
         continue;
       }
-      return finishToolReply(final || 'صار عندي تعليق بسيط، ممكن تعيد سؤالك؟ 🙂', allowed);
+      const done = finishToolReply(final || 'صار عندي تعليق بسيط، ممكن تعيد سؤالك؟ 🙂', allowed);
+      return isClosing(messages) ? goodbyeOnly(done) : done;
     }
     if (streamer) streamer.reset();
     const calls = response.content.filter(b => b.type === 'tool_use');
