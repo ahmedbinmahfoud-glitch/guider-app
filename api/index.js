@@ -1741,6 +1741,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
   }
   if (m) m.prep_ms = Date.now() - m.started;
   let retriedEmpty = false;
+  let loginPreText = '';
   for (let round = 0; ; round++) {
     const last = round >= MAX_TOOL_ROUNDS;
     const params = {
@@ -1761,7 +1762,10 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
     // The final answer stands alone; text written before a tool call is used
     // only if the final round wrote nothing.
     if (response.stop_reason !== 'tool_use' || last) {
-      const final = text || texts.join('\n\n');
+      let final = text || texts.join('\n\n');
+      // Text written before a request_login call usually carries the answer
+      // and the reason for the button; keep it ahead of the final round.
+      if (loginPreText && text && !text.includes(loginPreText.trim().slice(0, 40))) final = loginPreText.trim() + '\n\n' + text;
       // Rare: a round ends with no text at all. Retry once with tools off
       // instead of sending the shopper an empty bubble.
       if (!final.trim() && !retriedEmpty && !last && response.stop_reason !== 'tool_use') {
@@ -1775,6 +1779,8 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
       return finishToolReply(final || 'صار عندي تعليق بسيط، ممكن تعيد سؤالك؟ 🙂', allowed);
     }
     if (streamer) streamer.reset();
+    const calls = response.content.filter(b => b.type === 'tool_use');
+    if (text && calls.length && calls.every(b => b.name === 'request_login')) loginPreText = text.split('CHOICES:')[0];
     convo.push({ role: 'assistant', content: response.content });
     const toolStart = Date.now();
     const results = await Promise.all(response.content.filter(b => b.type === 'tool_use').map(async b => {
@@ -1784,7 +1790,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
         if (!canAskLogin || (m && m.login_prompt)) return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify({ ok: false, note: 'الزر ظهر قبل؛ لا تذكر تسجيل الدخول مرة ثانية.' }) };
         if (m) m.login_prompt = reason;
         await recordLoginPrompt(storeId, sessionId, reason);
-        return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify({ ok: true, note: 'زر تسجيل الدخول بيظهر تحت ردك. كمّل جوابك الحين، وأضف جملة وحدة لطيفة بالسبب. لا تطلب أي بيانات.' }) };
+        return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify({ ok: true, note: 'زر تسجيل الدخول بيظهر تحت ردك. لو ما كتبت جوابك وسبب الزر قبل، اكتبهم الحين (جملة وحدة لطيفة بالسبب). لا تكرر اللي كتبته، ولا تطلب أي بيانات.' }) };
       }
       try { out = await cat.run(storeId, b.name, b.input, { sessionId, requestWhatsapp: profile.requestWhatsapp }); } catch (err) { out = { error: err.message }; }
       collectUrls(out, allowed);
