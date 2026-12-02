@@ -406,6 +406,34 @@ srv.listen(8443, async () => {
   const tl = (r.events || []).filter(e => e.t === 'line').map(e => e.text);
   ok('tables flattened in stream and final reply', tl.includes('• أكيا — شوكو') && tl.includes('• النكهة — بندق — كراميل') && !tl.some(l => l.includes('|')) && !r.events.at(-1).reply.split('CHOICES:')[0].includes('|'));
   ok('stream: first line time measured', typeof db.conversations.at(-1).usage.first_line_ms === 'number');
+  // Ask-to-log-in: guests only, once per session, recorded, button in the response.
+  const lcalls = [];
+  global.fakeClaude = async (params) => {
+    lcalls.push(params);
+    const hasTool = (params.tools || []).some(t => t.name === 'request_login');
+    if (hasTool && !params.messages.some(x => Array.isArray(x.content) && x.content.some(c => c.type === 'tool_result' && c.tool_use_id === 'L1'))) {
+      return { usage: {}, stop_reason: 'tool_use', content: [{ type: 'text', text: 'لو تسجّل دخولك أقدر أشوف وش طلبت قبل 👌' }, { type: 'tool_use', id: 'L1', name: 'request_login', input: { reason: 'reorder' } }] };
+    }
+    return { usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: 'وبينما تسجّل، وش تذكر عن نكهتها؟' }] };
+  };
+  r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'أبي نفس طلبي الأخير' }], sessionId: 'session_login_guest1', guest: true });
+  ok('login: the reason written before the tool call is kept in the reply', r.body.reply.startsWith('لو تسجّل دخولك') && r.body.reply.includes('وش تذكر عن نكهتها'));
+  ok('login: guest gets the tool + note, response carries the button, prompt recorded', lcalls[0].tools.some(t => t.name === 'request_login') &&
+    lcalls[0].system.some(b => b.text.includes('request_login')) && r.body.login && r.body.login.reason === 'reorder' &&
+    db.salla_events.some(e => e.event_type === 'widget.login_prompt' && e.raw_payload.session_id === 'session_login_guest1') &&
+    db.conversations.at(-1).usage.login_prompt === 'reorder');
+  lcalls.length = 0;
+  r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'وطلبي الأخير؟' }], sessionId: 'session_login_guest1', guest: true });
+  ok('login: never offered twice in a session (but the bot knows it was shown)', !lcalls[0].tools.some(t => t.name === 'request_login') && !r.body.login &&
+    lcalls[0].system.some(b => b.text.includes('ظهر له قبل')));
+  lcalls.length = 0;
+  r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'أبي نفس طلبي الأخير' }], sessionId: 'session_login_member', guest: false });
+  const r2 = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'أبي نفس طلبي الأخير' }], sessionId: 'session_login_oldwidget' });
+  ok('login: not offered to logged-in shoppers or when the widget sends no guest flag', !lcalls.some(p => p.tools.some(t => t.name === 'request_login')) && !r.body.login && !r2.body.login);
+  r = await call(h, 'POST', '/api/login-event', DRIP, { sessionId: 'session_login_guest1', action: 'declined' });
+  const bad = await call(h, 'POST', '/api/login-event', DRIP, { sessionId: 'session_login_guest1', action: 'phone' });
+  ok('login events: declined stored, unknown action rejected', r.status === 204 && bad.status === 400 &&
+    db.salla_events.some(e => e.event_type === 'widget.login_declined' && e.raw_payload.session_id === 'session_login_guest1'));
   global.fakeClaude = null;
   process.env.TOOLS_STORES = ''; global.fakeClaude = null;
   global.fakeClaude = async () => ({ usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: 'مش متوفر دلوقتي، ليه كده؟ أقرب شي ليه البديل\nCHOICES: [عايز بديل]' }] });
