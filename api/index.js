@@ -266,11 +266,13 @@ function buildWholesaleLink(details) {
 }
 
 // ---------- Security ----------
-// Drip On runs on the Advanced Customization JS before the private app is
-// installed there, so its origins stay hardcoded and map to 'dripon'.
+// Drip On is installed (private app, Salla id 676367158) and normally
+// resolves through `stores`. These entries are the fallback if that lookup
+// fails, so the live widget keeps answering as the live store, never as the
+// old 'dripon' staging id (removed 2026-12-02).
 const STATIC_ORIGINS = {
-  'https://driponcoffeesa.com': 'dripon',
-  'https://www.driponcoffeesa.com': 'dripon'
+  'https://driponcoffeesa.com': '676367158',
+  'https://www.driponcoffeesa.com': '676367158'
 };
 
 // Extra origin → store mappings from env EXTRA_ORIGINS ("https://a.com=store,...").

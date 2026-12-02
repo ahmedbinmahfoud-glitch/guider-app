@@ -98,7 +98,7 @@ srv.listen(8443, async () => {
   const msg = [{ role: 'user', content: 'هلا' }];
   let r = await call(h, 'POST', '/api/index', DRIP, { messages: msg, sessionId: 'session_1_abcdefgh' });
   ok('drip on chat 200', r.status === 200 && r.body.reply && r.headers['access-control-allow-origin'] === DRIP.origin);
-  ok('drip on conversation store_id=dripon', db.conversations.at(-1)?.store_id === 'dripon');
+  ok('drip on conversation store_id=676367158', db.conversations.at(-1)?.store_id === '676367158');
   r = await call(h, 'POST', '/api/index', { origin: 'https://evil.com' }, { messages: msg, sessionId: 'session_1_x' });
   ok('unknown origin 403', r.status === 403);
   r = await call(h, 'POST', '/api/salla/webhook', {}, { event: 'app.store.authorize', merchant: 999, data: { access_token: 'AT', refresh_token: 'RT', expires: 1800000000, scope: 'x' } });
@@ -197,13 +197,13 @@ srv.listen(8443, async () => {
   ok('webhook product.deleted marks removed', !!p1.removed_at);
 
   // Tool mode (Block 1)
-  process.env.TOOLS_STORES = 'dripon';
+  process.env.TOOLS_STORES = '676367158';
   const U = id => 'https://driponcoffeesa.com/ar/product/p' + id;
   db.products.push(
-    { store_id: 'dripon', salla_product_id: '10', name: 'أكيا 250', price: 42.55, is_available: true, url: U(10), metadata: { type: 'beans', bean: 'أكيا', size_g: 250, notes: ['شوكولاتة'], milk: true } },
-    { store_id: 'dripon', salla_product_id: '11', name: 'أكيا كيلو', price: 137.71, is_available: true, url: U(11), metadata: { type: 'beans', bean: 'أكيا', size_g: 1000, notes: ['شوكولاتة'], milk: true } },
-    { store_id: 'dripon', salla_product_id: '12', name: 'كايا 250', price: 62.88, is_available: true, url: U(12), metadata: { type: 'beans', bean: 'كايا', size_g: 250, notes: ['توت مشكل'], milk: false } },
-    { store_id: 'dripon', salla_product_id: '13', name: 'فيمتو 250', price: 80, is_available: false, url: U(13), metadata: { type: 'beans', bean: 'فيمتو', size_g: 250, notes: ['كرز'], milk: false } });
+    { store_id: '676367158', salla_product_id: '10', name: 'أكيا 250', price: 42.55, is_available: true, url: U(10), metadata: { type: 'beans', bean: 'أكيا', size_g: 250, notes: ['شوكولاتة'], milk: true } },
+    { store_id: '676367158', salla_product_id: '11', name: 'أكيا كيلو', price: 137.71, is_available: true, url: U(11), metadata: { type: 'beans', bean: 'أكيا', size_g: 1000, notes: ['شوكولاتة'], milk: true } },
+    { store_id: '676367158', salla_product_id: '12', name: 'كايا 250', price: 62.88, is_available: true, url: U(12), metadata: { type: 'beans', bean: 'كايا', size_g: 250, notes: ['توت مشكل'], milk: false } },
+    { store_id: '676367158', salla_product_id: '13', name: 'فيمتو 250', price: 80, is_available: false, url: U(13), metadata: { type: 'beans', bean: 'فيمتو', size_g: 250, notes: ['كرز'], milk: false } });
   const calls = [];
   global.fakeClaude = async (params) => {
     calls.push(params);
@@ -227,7 +227,7 @@ srv.listen(8443, async () => {
   const auto = calls[0].messages.at(-1).content[0];
   ok('tools: named products are looked up before answering', auto.type === 'tool_result' && JSON.parse(auto.content).results.map(x => x.name).sort().join() === ['أكيا', 'كايا'].sort().join());
   // Prompt v8 from store_config
-  db.store_config.push({ store_id: 'dripon', persona: { name: 'سلمان', store_name: 'متجر تجربة', traits: ['خبير'] },
+  db.store_config.push({ store_id: '676367158', persona: { name: 'سلمان', store_name: 'متجر تجربة', traits: ['خبير'] },
     rules: { contacts: { support_whatsapp: 'https://wa.me/1' }, discounts: { active_codes: [] }, store_facts: ['الشحن مجاني'], playbook: 'قاعدة المتجر: لا تبيع للحليب إلا milk=true' } });
   await new Promise(res => setTimeout(res, 0));
   calls.length = 0;
@@ -237,12 +237,12 @@ srv.listen(8443, async () => {
   ok('v8: store_config builds the prompt (persona, playbook, contacts, no-code policy)', sys8 && sys8.includes('أنت "سلمان"') && sys8.includes('قاعدة المتجر') && sys8.includes('https://wa.me/1') && sys8.includes('ما فيه كود فعّال') && !sys8.includes('دريب'));
   // Block 3: customer memory
   const ago = d => new Date(Date.now() - d * 86400000).toISOString();
-  db.session_identities.push({ store_id: 'dripon', session_id: 'session_mem_returning', customer_id: '501', last_seen: ago(0) },
-    { store_id: 'dripon', session_id: 'session_mem_newcust', customer_id: '502', last_seen: ago(0) });
+  db.session_identities.push({ store_id: '676367158', session_id: 'session_mem_returning', customer_id: '501', last_seen: ago(0) },
+    { store_id: '676367158', session_id: 'session_mem_newcust', customer_id: '502', last_seen: ago(0) });
   db.orders.push(
-    { store_id: 'dripon', customer_id: '501', salla_order_id: 'o1', event_type: 'order.created', total_amount: 85, created_at: ago(40), raw_payload: { status_slug: 'payment_pending', items: [{ product_id: '10', name: 'أكيا 250', quantity: 2 }] } },
-    { store_id: 'dripon', customer_id: '501', salla_order_id: 'o1', event_type: 'order.status.updated', total_amount: 85, created_at: ago(39), raw_payload: { status_slug: 'completed', items: [{ product_id: '10', name: 'أكيا 250', quantity: 2 }] } },
-    { store_id: 'dripon', customer_id: '501', salla_order_id: 'o2', event_type: 'order.status.updated', total_amount: 62, created_at: ago(5), raw_payload: { status_slug: 'canceled', items: [{ product_id: '12', name: 'كايا 250', quantity: 1 }] } });
+    { store_id: '676367158', customer_id: '501', salla_order_id: 'o1', event_type: 'order.created', total_amount: 85, created_at: ago(40), raw_payload: { status_slug: 'payment_pending', items: [{ product_id: '10', name: 'أكيا 250', quantity: 2 }] } },
+    { store_id: '676367158', customer_id: '501', salla_order_id: 'o1', event_type: 'order.status.updated', total_amount: 85, created_at: ago(39), raw_payload: { status_slug: 'completed', items: [{ product_id: '10', name: 'أكيا 250', quantity: 2 }] } },
+    { store_id: '676367158', customer_id: '501', salla_order_id: 'o2', event_type: 'order.status.updated', total_amount: 62, created_at: ago(5), raw_payload: { status_slug: 'canceled', items: [{ product_id: '12', name: 'كايا 250', quantity: 1 }] } });
   calls.length = 0;
   global.fakeClaude = async (params) => { calls.push(params); return { usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: 'هلا' }] }; };
   r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'هلا' }], sessionId: 'session_mem_returning' });
@@ -264,8 +264,8 @@ srv.listen(8443, async () => {
   ok('memory: guest gets no memory block (name ignored)', calls[0].system.length === 1);
   // Backfill: a logged-in customer with no stored orders gets their pre-install
   // orders from Salla once; other customers' orders in the list are ignored.
-  db.stores.push({ salla_store_id: 'dripon', is_active: true, access_token: 'AT_DRIP' });
-  db.session_identities.push({ store_id: 'dripon', session_id: 'session_mem_backfill', customer_id: '503', last_seen: ago(0) });
+  db.stores.push({ salla_store_id: '676367158', is_active: true, access_token: 'AT_DRIP' });
+  db.session_identities.push({ store_id: '676367158', session_id: 'session_mem_backfill', customer_id: '503', last_seen: ago(0) });
   global.fakeOrders = () => ({ data: [
     { id: 9001, reference_id: 11, customer: { id: 503 }, status: { slug: 'completed', name: 'تم التنفيذ' }, date: { date: ago(60) }, total: { amount: 85, currency: 'SAR' }, items: [{ name: 'أكيا 250', quantity: 2 }] },
     { id: 9002, reference_id: 12, customer: { id: 777 }, status: { slug: 'completed' }, items: [{ name: 'كايا 250', quantity: 1 }] }
@@ -277,8 +277,8 @@ srv.listen(8443, async () => {
   r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'هلا' }], sessionId: 'session_mem_newcust' });
   r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'هلا' }], sessionId: 'session_mem_newcust' });
   ok('backfill: customer with no orders checked once, then marked', global.sallaOrderCalls === 2 && db.salla_events.filter(e => e.event_type === 'memory.backfill').length === 2);
-  db.session_identities.push({ store_id: 'dripon', session_id: 'session_mem_webhookcust', customer_id: '504', last_seen: ago(0) });
-  db.orders.push({ store_id: 'dripon', customer_id: '504', salla_order_id: 'w1', event_type: 'order.created', total_amount: 50, created_at: ago(1), raw_payload: { status_slug: 'completed', items: [{ name: 'حراز 250', quantity: 1 }] } });
+  db.session_identities.push({ store_id: '676367158', session_id: 'session_mem_webhookcust', customer_id: '504', last_seen: ago(0) });
+  db.orders.push({ store_id: '676367158', customer_id: '504', salla_order_id: 'w1', event_type: 'order.created', total_amount: 50, created_at: ago(1), raw_payload: { status_slug: 'completed', items: [{ name: 'حراز 250', quantity: 1 }] } });
   global.fakeOrders = () => ({ data: [
     { id: 'w1', customer: { id: 504 }, status: { slug: 'completed' }, items: [{ name: 'حراز 250', quantity: 1 }] },
     { id: 9100, customer: { id: 504 }, status: { slug: 'completed' }, date: { date: ago(90) }, items: [{ name: 'أكيا 250', quantity: 1 }] }
@@ -294,7 +294,7 @@ srv.listen(8443, async () => {
   process.env.CART_TEST_CUSTOMERS = '501'; calls.length = 0;
   r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'هلا' }], sessionId: 'session_mem_returning' });
   ok('cart: on for a test customer, prompt note added, arm stored', r.body.cart === true && calls[0].system.some(b => b.text.includes('زر السلة مفعّل')) && db.conversations.at(-1).usage.cart_arm === 'test');
-  process.env.CART_TEST_CUSTOMERS = ''; process.env.CART_STORES = 'dripon';
+  process.env.CART_TEST_CUSTOMERS = ''; process.env.CART_STORES = '676367158';
   const arms = [];
   for (let i = 0; i < 12; i++) {
     r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'هلا' }], sessionId: 'session_cartab_' + i + 'xyz' });
@@ -302,13 +302,13 @@ srv.listen(8443, async () => {
   }
   r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'هلا' }], sessionId: 'session_cartab_0xyz' });
   ok('cart: 50/50 split, stable per session', arms.some(x => x === 'cart:true') && arms.some(x => x === 'control:false') && db.conversations.at(-1).usage.cart_arm + ':' + r.body.cart === arms[0]);
-  process.env.CART_STORES = ''; process.env.CART_ALL_STORES = 'dripon';
+  process.env.CART_STORES = ''; process.env.CART_ALL_STORES = '676367158';
   r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'هلا' }], sessionId: 'session_cartab_0xyz' });
   ok('cart: CART_ALL_STORES turns it on for every session', r.body.cart === true && db.conversations.at(-1).usage.cart_arm === 'all');
   process.env.CART_ALL_STORES = '';
   r = await call(h, 'POST', '/api/cart-event', DRIP, { sessionId: 'session_cartab_0xyz', productId: '550675919', action: 'add' });
   const ce = db.salla_events.at(-1);
-  ok('cart event stored (session + product only)', r.status === 204 && ce.event_type === 'widget.cart_add' && ce.store_id === 'dripon' && JSON.stringify(Object.keys(ce.raw_payload)) === '["session_id","product_id"]');
+  ok('cart event stored (session + product only)', r.status === 204 && ce.event_type === 'widget.cart_add' && ce.store_id === '676367158' && JSON.stringify(Object.keys(ce.raw_payload)) === '["session_id","product_id"]');
   r = await call(h, 'POST', '/api/cart-event', DRIP, { sessionId: 'session_cartab_0xyz', productId: 'x', action: 'add' });
   ok('cart event rejects bad input', r.status === 400);
   // Reply language follows the customer's latest message.
