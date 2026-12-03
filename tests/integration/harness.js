@@ -660,6 +660,14 @@ srv.listen(8443, async () => {
   const tRegress = await call(h, 'POST', '/api/index', DRIP, { messages: msg, sessionId: 'session_regress_tm' });
   process.env.WIDGET_TEST_ONLY_STORES = '';
   ok('test mode: config flags test_only; chat answers testers and regression only', r.body.test_only === true && tPublic.status === 503 && tTester.status === 200 && tRegress.status === 200);
+
+  {
+    const { sanitize } = require(require('path').dirname(process.argv[2]) + '/../lib/perfume-enrich');
+    const a = sanitize({ line: 'أودوموازيل فلورال', line_en: 'Ange ou Démon Le Secret Elixir — wait, this is Eau Demoiselle Florale', confidence: 'high', notes: { top: ['برغموت'], heart: [], base: [] } });
+    const b = sanitize({ line: 'بلاك اوركيد', line_en: 'Black Orchid', brand_en: 'Tom Ford', confidence: 'high', notes: { top: ['كمأة'], heart: ['أوركيد'], base: ['باتشولي'] } });
+    ok('enrich sanitize: a name with self-correction is dropped and confidence goes low; clean names kept', !('line_en' in a) && a.line === 'أودوموازيل فلورال' && a.confidence === 'low' &&
+      b.line_en === 'Black Orchid' && b.confidence === 'high' && b.notes.heart[0] === 'أوركيد');
+  }
   global.fakeClaude = null;
   process.env.TOOLS_STORES = ''; global.fakeClaude = null;
   global.fakeClaude = async () => ({ usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: 'مش متوفر دلوقتي، ليه كده؟ أقرب شي ليه البديل\nCHOICES: [عايز بديل]' }] });
