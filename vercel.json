@@ -34,8 +34,5 @@
       "path": "/api/cron/refresh-tokens",
       "schedule": "0 2 * * *"
     }
-  ],
-  "regions": [
-    "syd1"
   ]
 }
