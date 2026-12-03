@@ -313,7 +313,7 @@ srv.listen(8443, async () => {
   calls.length = 0;
   r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'أبي نفس طلبي السابق' }], sessionId: 'session_mem_pending' });
   const pend = calls[0].system[1].text;
-  ok('memory: orders listed newest first with status and every item (pods, 250 g)', pend.indexOf('شوكو لاهوائي 250 جرام') > -1 && pend.indexOf('بإنتظار المراجعة') < pend.indexOf('حراز | 5 اظرف') && pend.includes('×2') && pend.includes('أمس'));
+  ok('memory: orders listed newest first with status and every item (pods, 250 g)', pend.indexOf('شوكو لاهوائي 250 جرام') > -1 && pend.indexOf('بإنتظار المراجعة') < pend.indexOf('اليمن حراز (علبة 5 أظرف) — الكمية 2') && pend.includes('أمس'));
   ok('memory: open last order blocks reorder suggestions', pend.includes('لا تقترح إعادة طلب') && pend.includes('ممنوع تقول "ما أقدر أشوف تفاصيل الطلب"'));
   ok('memory: no past-product lookup while the last order is open', !calls[0].messages.some(m => Array.isArray(m.content) && m.content.some(c => c.type === 'tool_result' && c.content.includes('أكيا'))));
   calls.length = 0;
