@@ -861,9 +861,16 @@ function mapProduct(storeId, p) {
     })) : [],
     description: typeof p.description === 'string' ? p.description.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 4000) : null,
     raw: p,
+    // What enrichment reads; a change re-queues the product for enrichment.
+    content_hash: contentHash(p),
     synced_at: new Date().toISOString(),
     removed_at: null
   };
+}
+function contentHash(p) {
+  const desc = typeof p.description === 'string' ? p.description.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 4000) : '';
+  const cats = Array.isArray(p.categories) ? p.categories.map(c => c && c.name).join(',') : '';
+  return crypto.createHash('sha1').update([p.name || '', (p.brand && p.brand.name) || '', desc, cats].join('|')).digest('hex');
 }
 
 async function upsertProducts(rows) {
@@ -917,6 +924,7 @@ async function syncStoreProducts(storeId, opts = {}) {
     { removed_at: new Date().toISOString() });
   console.log('Product sync done:', storeId, count);
   if (opts.chained) await logSyncResult(storeId, { ok: true, count, pages: totalPages });
+  await maybeEnrich(storeId);
   return { storeId, ok: true, count };
 }
 
@@ -944,19 +952,28 @@ async function kickSync(job) {
   const signed = { ...job, ts: Date.now() };
   signed.sig = syncSignature(signed);
   if (global.__guiderKick) return global.__guiderKick(signed); // integration tests
+  return postSelf('/api/internal/sync', signed);
+}
+async function kickJob(path, job) {
+  const signed = { ...job, ts: Date.now() };
+  signed.sig = enrichSignature(signed);
+  if (global.__guiderKickJob) return global.__guiderKickJob(path, signed); // integration tests
+  return postSelf(path, signed);
+}
+async function postSelf(path, signed) {
   const base = selfBaseUrl();
-  if (!base) { console.error('sync hand-off: no deployment URL'); return false; }
+  if (!base) { console.error('hand-off: no deployment URL'); return false; }
   const headers = { 'Content-Type': 'application/json' };
   // Preview deployments sit behind Vercel deployment protection.
   if (process.env.VERCEL_ENV !== 'production' && process.env.VERCEL_AUTOMATION_BYPASS_SECRET) {
     headers['x-vercel-protection-bypass'] = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
   }
   try {
-    const r = await fetch(base + '/api/internal/sync', { method: 'POST', headers, body: JSON.stringify(signed), signal: AbortSignal.timeout(8000) });
-    if (r.status !== 202) console.error('sync hand-off refused:', r.status);
+    const r = await fetch(base + path, { method: 'POST', headers, body: JSON.stringify(signed), signal: AbortSignal.timeout(8000) });
+    if (r.status !== 202) console.error('hand-off refused:', path, r.status);
     return r.status === 202;
   } catch (err) {
-    console.error('sync hand-off failed:', err.message);
+    console.error('hand-off failed:', path, err.message);
     return false;
   }
 }
@@ -998,6 +1015,20 @@ async function syncAllStores() {
   return out;
 }
 
+// Daily check of perfume stores: coverage of current metadata over visible,
+// available products (logged as ENRICH_COVERAGE_LOW below 95%), and a kick
+// in case a chain stopped (cap reached yesterday, Claude outage).
+async function enrichCoverage(storeIds) {
+  const out = [];
+  for (const id of storeIds) {
+    if ((await storeProfile(String(id))).vertical !== 'perfume') continue;
+    const c = await enricher.coverage(String(id));
+    if (c && c.pct < 95) console.error('ENRICH_COVERAGE_LOW', id, c.pct + '%', c.done + '/' + c.total);
+    out.push({ storeId: id, ...(c || { error: 'coverage failed' }), kicked: await maybeEnrich(id) });
+  }
+  return out;
+}
+
 // product.* webhooks carry the product in `data`.
 async function handleProductEvent(storeId, eventType, payload) {
   const p = payload && payload.data;
@@ -1007,7 +1038,64 @@ async function handleProductEvent(storeId, eventType, payload) {
       { removed_at: new Date().toISOString() });
     return;
   }
-  await upsertProducts([mapProduct(storeId, p)]);
+  if (await upsertProducts([mapProduct(storeId, p)])) await maybeEnrich(storeId);
+}
+
+// Automatic perfume enrichment (approved 2026-12-03: Sonnet, cap 500/day).
+// After a sync or a product webhook, perfume stores hand the queue
+// (products_enrich_queue: new or changed products) to a signed
+// /api/internal/enrich run, which enriches for ENRICH_CHUNK_MS, 6 at a time,
+// then hands off to the next run until the queue is empty or the cap is hit.
+// A lock event (catalog.enrich_running, 2 min) stops webhook bursts from
+// starting parallel chains; chained runs carry on through their own lock.
+const ENRICH_DAILY_CAP = Number(process.env.ENRICH_DAILY_CAP) || 500;
+const ENRICH_CHUNK_MS = 20000;
+const ENRICH_PARALLEL = 6;
+async function maybeEnrich(storeId) {
+  try {
+    if ((await storeProfile(String(storeId))).vertical !== 'perfume') return false;
+    if (!await enricher.queueSize(String(storeId))) return false;
+    return await kickJob('/api/internal/enrich', { store: String(storeId), chained: false });
+  } catch (err) {
+    console.error('enrich trigger failed:', err.message);
+    return false;
+  }
+}
+function enrichSignature(job) {
+  const key = process.env.SALLA_PRIVATE_CLIENT_SECRET || process.env.SALLA_PRIVATE_WEBHOOK_SECRET || '';
+  return crypto.createHmac('sha256', 'guider-enrich:' + key).update([job.store, job.chained ? 1 : 0, job.ts].join('|')).digest('hex');
+}
+function validEnrichJob(j) {
+  if (!j || typeof j !== 'object' || typeof j.sig !== 'string' || !/^[0-9a-f]{64}$/.test(j.sig)) return false;
+  if (typeof j.store !== 'string' || !/^[\w-]{1,40}$/.test(j.store)) return false;
+  if (!Number.isInteger(j.ts) || Math.abs(Date.now() - j.ts) > 10 * 60 * 1000) return false;
+  const expected = Buffer.from(enrichSignature(j), 'hex'), got = Buffer.from(j.sig, 'hex');
+  return expected.length === got.length && crypto.timingSafeEqual(expected, got);
+}
+async function runEnrichJob(j) {
+  const store = j.store;
+  if (!j.chained) {
+    const since = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+    const lock = await sb('GET', `/salla_events?select=id&store_id=eq.${encodeURIComponent(store)}&event_type=eq.catalog.enrich_running&created_at=gte.${encodeURIComponent(since)}&limit=1`);
+    if (!lock.ok || (Array.isArray(lock.data) && lock.data.length)) return { store, skipped: 'running' };
+  }
+  await sb('POST', '/salla_events', { store_id: store, event_type: 'catalog.enrich_running', raw_payload: { chained: !!j.chained } }, 'return=minimal');
+  const t0 = Date.now();
+  let enriched = 0, failed = 0, capped = false, empty = false;
+  while (Date.now() - t0 < ENRICH_CHUNK_MS) {
+    const room = ENRICH_DAILY_CAP - await enricher.enrichedToday(ENRICH_DAILY_CAP);
+    if (room <= 0) { capped = true; break; }
+    const out = await enricher.enrichBatch(store, Math.min(ENRICH_PARALLEL, room), false);
+    if (!out.ok) { failed++; break; }
+    enriched += out.enriched; failed += out.failed;
+    if (!out.picked) { empty = true; break; }
+    if (out.failed === out.picked) break; // Claude or DB down: stop, the cron retries
+  }
+  const more = !capped && !empty && failed === 0 && await enricher.queueSize(store) > 0;
+  const handed = more ? await kickJob('/api/internal/enrich', { store, chained: true }) : false;
+  await sb('POST', '/salla_events', { store_id: store, event_type: 'catalog.enrich_done',
+    raw_payload: { enriched, failed, capped, queue_empty: empty, handed_off: handed } }, 'return=minimal');
+  return { store, enriched, failed, capped, handed };
 }
 
 async function handleAppUninstalled(payload) {
@@ -2157,9 +2245,18 @@ module.exports = async (req, res) => {
     return;
   }
 
+  if (urlPath === '/api/internal/enrich' && req.method === 'POST') {
+    const job = req.body;
+    if (!validEnrichJob(job)) return res.status(401).json({ error: 'Unauthorized' });
+    res.status(202).json({ accepted: true });
+    await inBackground(runEnrichJob(job).catch(err => console.error('enrich job failed:', err.message)));
+    return;
+  }
+
   if (urlPath === '/api/cron/refresh-tokens' && req.method === 'GET') {
     const result = await refreshExpiringTokens();
     result.sync = await syncAllStores();
+    result.enrich = await enrichCoverage(result.sync.map(x => x.storeId));
     const syncFailed = result.sync.some(x => !x.ok);
     return res.status(result.failed || syncFailed ? 500 : 200).json(result);
   }
