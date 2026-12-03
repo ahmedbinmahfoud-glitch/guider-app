@@ -103,12 +103,16 @@
       }
     } catch (e) {}
     if (!customerId) return Promise.resolve(false);
-    const key = 'guider_identified_' + sessionId + '_' + customerId;
+    // The shopper's own Salla login token lets the server confirm the id with
+    // Salla before any order history is used (never stored).
+    let customerToken = null;
+    try { customerToken = window.salla.storage.get('token') || null; } catch (e) {}
+    const key = 'guider_identified_v2_' + sessionId + '_' + customerId;
     try { if (sessionStorage.getItem(key)) return Promise.resolve(true); } catch (e) {}
     return fetch(API + '/api/identify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId: sessionId, customerId: String(customerId) }),
+      body: JSON.stringify({ sessionId: sessionId, customerId: String(customerId), customerToken: customerToken }),
       keepalive: true
     }).then(function(r) {
       if (r.ok) { try { sessionStorage.setItem(key, '1'); } catch (e) {} }

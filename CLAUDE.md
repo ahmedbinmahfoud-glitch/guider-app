@@ -122,6 +122,9 @@ Product pages (2026-10-26): the widget now shows on product pages (ads land ther
 Drip On catalog (2026-11-05): Colombia Lemonade anaerobic is back (125 g / 250 g / 1 kg + drip bags) and V60 Pro Maestro filters added; their metadata was written from the store's own product descriptions (Ahmed: take recipes from product details). Products may carry `brew_tip` (product-specific brewing advice from the team's description) — the playbook makes it override the general recipe numbers for that bean. xbloom recipes are shared as merchant-approved links (`rules.allowed_links`).
 Login button (2026-12-02, live on Drip On, PR #43): guests whose question needs their history (past order, reorder, order status, "something different from what I had") get one login button per session (`request_login` tool, `widget.login_prompt` in `salla_events`; `/api/login-event` click/declined/completed; `usage.login_prompt`). The button opens the theme modal (`salla.event.dispatch('login::open')`); after the login reload the chat is restored and "سجّلت دخولي ✅" is sent. Ahmed tests it on the real storefront.
 Regression fixes (2026-12-02): sold-out wording (a sold-out product matching a name better than anything in stock comes back with a note), one-line goodbye (prompt + backstop), exact prices, caffeine facts. Grind rule (Ahmed, 2026-12-03): one step then taste, another step if no difference; two steps only for a big problem (very sour or very fast drain), with +2 °C for very sour. Drip On baseline promoted for all 30 cases after it.
+Memory fix (2026-12-03, Ahmed's real test): the history used to reach the bot as the 8 most-bought products, so one-off items (pods, a 250 g bag) vanished and the bot guessed the last order from the most-bought product. Now `lib/memory.js` sends the latest 6 orders newest first (date, Riyadh-day "أمس/قبل N يوم", Salla status label, every item), plus most-bought products as a taste hint. `reorderState()` blocks reorder suggestions (and past-product lookups) while the last order is open (not delivered/completed) or under 7 days old — Block 5 uses the same helper. Corrections: the bot must admit and correct from the list, never say it can't see order details. Regression: 4 `memory` cases with order fixtures (`test_orders`, `days_ago` relative dates), honoured only on Preview for `session_regress_*` sessions.
+Identity verification (2026-12-03, Ahmed: history only for verified shoppers): before this, `/api/identify` trusted the customer id the browser sent, so anyone could claim an id and ask about its orders. Now the widget also sends the shopper's own Salla login token (`salla.storage.get('token')`); the server asks Salla's storefront API (`GET https://api.salla.dev/store/v1/auth/user`, headers `Authorization: Bearer` + `Store-Identifier`) and sets `session_identities.verified_at` only when the returned id matches. The token is never stored or logged. Memory reads verified links only; attribution still uses every link (internal only). Links made before this have no `verified_at`, so history resumes on the shopper's next visit (the widget re-identifies under a new key). Not yet confirmed against a real Salla token: check `verified_at` after Ahmed's next logged-in visit.
+Decisions 2026-12-03: grinder/device settings — the bot gives numbers only from approved data (playbook, `brew_tip`); otherwise direction only (finer/coarser). Temperature change stays for very sour only. Enrichment proposal (`docs/blocks/nalo-enrichment-proposal.md`) approved: Sonnet, cap 500 products/day. Open item: Drip On median latency ≈ 8.9 s in regression, above the 8 s target.
 Integration tests: `bash tests/integration/run.sh` (fake Supabase/Salla/Claude, no secrets).
 
 Then, for both stores:
@@ -145,11 +148,32 @@ Ahmed wants minimal involvement: you operate GitHub, Supabase and Vercel yoursel
 - Never echo token values in chat, logs, commits, or files.
 - The sandbox blocks the agent from creating, revealing or moving secret values (e.g. creating a Supabase secret key, decrypting Vercel env vars). Those steps go to Ahmed as browser instructions.
 
+## صلاحية العمل المستقل (قاعدة دائمة — أحمد، 3 ديسمبر 2026)
+
+اشتغل وادمج بدون ما ترجع لي، بشرط:
+- الشغل ضمن الخطة المتفق عليها أو إصلاح خلل.
+- يمر على regression، وما يرفع الزمن أكثر من 10%.
+- القرارات التقنية والتفسيرات الصغيرة: قرّرها أنت واذكرها في التقرير.
+- اعتماد أساس regression الجديد: قرّره أنت إذا الردود تطابق القواعد المكتوبة.
+
+ارجع لي قبل التنفيذ فقط في:
+- أي شي يوصل للعملاء خارج البوت (واتساب، إيميل، SMS).
+- حذف بيانات من الإنتاج، أو أي شي ما ينعكس.
+- تكلفة جديدة فوق 50 دولار/شهر أو 100 دولار مرة وحدة.
+- تثبيت أو إطلاق على متجر جديد (نالو أو غيره).
+- تغيير في الخطة نفسها أو قرار تجاري (أسعار، عروض، سياسة).
+- أي شي يحتاج مني أنا (إيميلات، اشتراكات، بيانات دخول، تجارب على المتجر).
+
+التقرير: ملخص واحد آخر كل يوم عمل، فيه: وش انعمل، وش تقرر ولماذا، وش ينتظرني. القرارات المطلوبة مني في أعلى التقرير وبحد أقصى 3.
+لا تشغّل أي اختبار على الإنتاج — Preview فقط.
+
+How this maps to the rest of this file: PRs still go through a branch and the regression gate, but the agent merges them itself when the conditions above hold (latency: median and p90 of the store's regression run vs. its baseline run, +10% max). "Wait for Ahmed's approval" below applies only to the return-first list above.
+
 ## Engineering guardrails
 
-- Never push to `main`. Work on a branch, open a PR, give Ahmed the Vercel preview URL, wait for his approval to merge.
+- Never push to `main` directly. Work on a branch and open a PR with the Vercel preview URL; merge it yourself under the autonomy rule above, otherwise wait for Ahmed.
 - Never ask for, print, or commit secrets. Keys live in Vercel env vars only.
-- Before anything irreversible (DB schema changes on production, data deletion, permission changes, key rotation), describe the exact action and wait for explicit approval.
+- Before anything irreversible (production data deletion, destructive schema changes, permission changes, key rotation), describe the exact action and wait for explicit approval. Additive, reversible schema changes (a new nullable column) fall under the autonomy rule.
 - Test a full widget conversation on the preview before proposing a merge.
-- Regression gate (Ahmed, 2026-12-02): any PR that changes bot behaviour (prompt, playbook, store_config, tools, catalog logic, dialect filter, model) runs the store's regression set on its preview (`node scripts/regression.js <preview> --set=<store>`), passes `scripts/regression-check.js` (answers, live links, catalog prices, dialect), and Ahmed reviews the differences before merge. The baseline moves only with his approval (`scripts/regression-promote.js`). PR template: `.github/pull_request_template.md`.
+- Regression gate (Ahmed, 2026-12-02): any PR that changes bot behaviour (prompt, playbook, store_config, tools, catalog logic, dialect filter, model) runs the store's regression set on its preview (`node scripts/regression.js <preview> --set=<store>`), passes `scripts/regression-check.js` (answers, live links, catalog prices, dialect), and the differences are reviewed before merge (by the agent under the autonomy rule; the baseline moves when the replies match the written rules, `scripts/regression-promote.js [--only=<id prefix>]`). Never run tests against production. PR template: `.github/pull_request_template.md`.
 - Keep this file updated: when a block finishes or a decision changes, edit this file in the same PR and tell Ahmed.
