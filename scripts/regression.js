@@ -52,7 +52,8 @@ async function run(c) {
     results.push(...await Promise.all(selected.slice(i, i + CONCURRENCY).map(run)));
     process.stdout.write(`${results.length}/${selected.length}\r`);
   }
-  const stamp = `${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}-${SET}`;
+  // Milliseconds + random suffix: parallel runs must not share a file.
+  const stamp = `${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 23)}-${SET}-${Math.random().toString(36).slice(2, 6)}`;
   const outDir = path.join(dir, 'reports');
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, `${stamp}.json`), JSON.stringify({ base: BASE, results }, null, 1));

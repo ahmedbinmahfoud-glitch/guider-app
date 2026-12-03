@@ -7,8 +7,8 @@ answer every time: the regression set checks consistency, not just correctness.
 ## Brewing: grind and water temperature (decided 2026-10-06)
 - Grind and water temperature are tuned together to reach the target acidity, fruitiness and aroma.
 - Default starting point for V60 (hot or iced): **grind 5, water 92 °C**.
-- Too sour or sharp (under-extracted): **grind finer by 2 steps and raise the water 2 °C**.
-- Too bitter, astringent or dry (over-extracted): grind coarser by 2 steps and lower the water 2 °C.
+- Steps (Ahmed, 2026-12-03): **one step, then taste; add another step if there is no difference.** Two steps at once only when the customer describes a big problem (very sour, or the brew drains very fast); with very sour also raise the water 2 °C.
+- Sour or sharp (under-extracted): grind finer. Bitter, astringent or dry (over-extracted): grind coarser.
 - Taste after each change; change one thing at a time if the customer is still unsure.
 - Grinder scales differ. "Grind 5" is the Fellow Ode Gen 2 scale. For any other grinder (Comandante, Kingrinder, Timemore, machine grinders), describe the target ("medium-fine, like table salt") and do not invent a number for that grinder.
 
