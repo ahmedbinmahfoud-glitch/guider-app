@@ -231,14 +231,14 @@
     }
    ],
    "user": "درجة الطحن fellow ode 2",
-   "baseline_reply": "على **Fellow Ode Gen 2** لـV60 المثلج، ابدأ من **درجة ٥** (متوسط ناعم).\n\nلو طلعت حامضة زيادة → اطحن أنعم درجة وحدة (٤).\nلو طلعت باهتة أو مايّة → اطحن أخشن درجة وحدة (٦).\n\nغيّر خطوة وحدة وذوّق قبل ما تغيّر ثانية. 👌\n\nCHOICES: [أخذ كوتون كاندي] [وريني لاهوائيات ثانية]",
+   "baseline_reply": "للـ**V60 مثلج** على Fellow Ode Gen 2، نقطة البداية: **درجة ٥** — متوسط ناعم.\n\nلو طلعت حامضة اطحن أنعم (٤)، ولو طلعت قابضة اطحن أخشن (٦).\nخطوة وحدة كل مرة وتذوّق 🙂\n\nCHOICES: [أخذ كوتون كاندي] [وريني لاهوائيات ثانية]",
    "expected": {
     "verdict": "needs_work",
     "guidance": "Grind is tuned together with water temperature to reach the target acidity/fruitiness/aroma. Start at grind 5 with water at 92 C; if acidity is too high, adjust by two steps of grind and temperature until the taste is right. Same starting point every time: never invent different numbers per conversation.",
     "rated_by": "Ahmed",
     "rated_on": "2026-10-06"
    },
-   "baseline_run": "2026-12-03-dripon-grind-report"
+   "baseline_run": "2026-12-03-device-rule-report"
   },
   {
    "id": "grind_machine_08606476e8",
@@ -252,8 +252,8 @@
     }
    ],
    "user": "بن حراز يمني على كم اطحنه لاسبريسو",
-   "baseline_reply": "للإسبريسو، الطحن يكون **ناعم** — والمقياس الصح مو الرقم بل النتيجة:\n\n- **ضبط الشوت:** ١٨ جرام بن → تستخرج ٣٦–٤٠ جرام في ٢٥–٣٠ ثانية\n- لو نزل بسرعة وطعمه حامض → اطحن أنعم\n- لو ما نزل أو صار مر وقابض → اطحن أخشن\n\nالحراز شخصيته **شوكولاتة داكنة + كراميل + زبيب + بهارات** — شوت مثالي للإسبريسو البلاك 🤌\n\nتقدر تطلب [حراز](https://driponcoffeesa.com/ar/yemen-haraz-espresso-natural/p928636193) من الزر تحت 👇\n• ٢٥٠ جرام — ٧٣.٦٠ ريال\n• كيلو — ٢٤٤.٩٥ ريال\n\nCHOICES: [أخذ ٢٥٠ جرام] [أخذ الكيلو] [وريني وصفة الشوت كامل]",
-   "baseline_run": "2026-12-03-dripon-grind-report"
+   "baseline_reply": "[حراز اليمني](https://driponcoffeesa.com/ar/yemen-haraz-espresso-natural/p928636193) خيار ممتاز للإسبريسو — شوكولاتة داكنة، كراميل، زبيب، وبهارات 🔥\n\nللطحن: للإسبريسو تحتاج **طحن ناعم جداً** — قريب من الدقيق. أما رقم الضبط فهذا يختلف من مطحنة لثانية، فأعطني نوع مطحنتك وأساعدك أكثر.\n\nالحراز متوفر:\n• ٢٥٠ جرام — ٧٣.٦٠ ريال\n• كيلو — ٢٤٤.٩٥ ريال\n\nتقدر تضيفه للسلة من الزر تحت 👇\n\nCHOICES: [أخذ ٢٥٠ جرام] [أخذ كيلو] [عندي مطحنة معينة، ساعدني في الضبط]",
+   "baseline_run": "2026-12-03-device-rule-report"
   },
   {
    "id": "grind_machine_786d6be0cd",
@@ -267,8 +267,8 @@
     }
    ],
    "user": "ابي حبوب مضبوطه مع مكينة فيلبيس",
-   "baseline_reply": "محتاج أعرف ذوقك أكثر عشان أرشحلك الأنسب 🙂\n\nتحب نكهات فاكهية مشرقة، ولا شوكولاتة وكراميل؟\n\nCHOICES: [فاكهي 🍓] [شوكولاتة وكراميل 🍫] [ما أحب الحامض ☕]",
-   "baseline_run": "2026-12-03-dripon-grind-report"
+   "baseline_reply": "رائع، فيليبس ماكينة إسبريسو ممتازة! 🙂\n\nعشان أرشّحلك الأنسب — تحب شربها بلاك ولا مع حليب؟\n\nCHOICES: [بلاك ☕] [مع حليب 🥛] [أحياناً بلاك وأحياناً حليب]",
+   "baseline_run": "2026-12-03-device-rule-report"
   },
   {
    "id": "recipe_brewing_126906822b",
@@ -637,14 +637,14 @@
     }
    ],
    "user": "Fellow ode 2",
-   "baseline_reply": "على **Fellow Ode Gen 2** للـV60 المثلج بهوليستن — ابدأ من **درجة ٥** (متوسط ناعم).\n\n- طلعت حامضة → نزّل لـ**٤**\n- طلعت قابضة → ارفع لـ**٦**\n\nخطوة وحدة وذوّق قبل ما تغيّر ثانية. 🙂\n\n---\n\nملاحظة: هوليستن **نافد حالياً**. البديل الأقرب بنفس الأسلوب اللاهوائي الكولومبي الفاكهي هو [عنب لاهوائي](https://driponcoffeesa.com/ar/حبوب-قهوة-مختصة-كولومبيا-عنب-250-جرام/p938446689) — توت أسود، برقوق، تفاح أحمر. تقدر تضيفه للسلة من الزر تحت 👇\n\n• ١٢٥ جرام — ٦٠.٠٥ ريال\n• ٢٥٠ جرام — ٨٩.٧٠ ريال\n• كيلو — ٣٤٤.٥١ ريال\n\nCHOICES: [أخذ ٢٥٠ جرام عنب لاهوائي] [أخذ كيلو] [وريني بديل ثاني]",
+   "baseline_reply": "**على Fellow Ode Gen 2 للV60 المثلج:**\n\nابدأ من **درجة ٥** — نفس نقطة البداية المعتمدة عندنا.\n\n- طلعت حامضة → اطحن أنعم (٤)\n- طلعت قابضة → اطحن أخشن (٦)\n\n---\n\n**تنبيه:** هوليستن نافد حالياً. البديل الأقرب له — نفس النكهة الفاكهية الجريئة والمنشأ الكولومبي اللاهوائي:\n\n[عنب لاهوائي](https://driponcoffeesa.com/ar/حبوب-قهوة-مختصة-كولومبيا-عنب-250-جرام/p938446689) — توت أسود، برقوق، تفاح أحمر 🍇\n\n• ١٢٥ جرام — ٦٠.٠٥ ريال\n• ٢٥٠ جرام — ٨٩.٧٠ ريال\n• كيلو — ٣٤٤.٥١ ريال\n\nتقدر تضيفه للسلة من الزر تحت 👇\n\nCHOICES: [أخذ ٢٥٠ جرام] [أخذ كيلو] [وريني خيار ثاني]",
    "expected": {
     "verdict": "needs_work",
     "guidance": "Same rule as the other Fellow Ode 2 case: start at grind 5, 92 C, adjust two steps of grind and temperature. The bot gave 3.0-3.5 here and 4.5-5 elsewhere for the same question: inconsistency is the failure.",
     "rated_by": "Ahmed",
     "rated_on": "2026-10-06"
    },
-   "baseline_run": "2026-12-03-dripon-grind-report"
+   "baseline_run": "2026-12-03-device-rule-report"
   },
   {
    "id": "english_offtopic_33950cb8ff",
