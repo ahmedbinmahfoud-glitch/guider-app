@@ -41,6 +41,13 @@ https.request = function(opts, cb) {
   if (opts.hostname === 'api.salla.dev') {
     const { PassThrough } = require('stream'); const r = new PassThrough(); r.statusCode = 200;
     if (opts.path.startsWith('/admin/v2/orders')) global.sallaOrderCalls = (global.sallaOrderCalls || 0) + 1;
+    if (opts.path.startsWith('/store/v1/auth/user')) {
+      // Fake storefront API: "Bearer tok_valid_<id>_xxxxxxxxxxxxxxxx" belongs to customer <id>.
+      const m = /^Bearer tok_valid_(\d+)_/.exec((opts.headers || {}).Authorization || '');
+      const out = m && (opts.headers || {})['Store-Identifier'] ? { status: 200, data: { id: Number(m[1]) } } : { status: 401, error: { code: 'Unauthorized' } };
+      setImmediate(() => { cb(r); r.end(JSON.stringify(out)); });
+      return { on() {}, end() {}, write() {} };
+    }
     const body = opts.path.startsWith('/admin/v2/orders')
       ? (global.fakeOrders ? global.fakeOrders(opts.path) : { data: [] })
       : opts.path.startsWith('/admin/v2/products')
@@ -278,8 +285,8 @@ srv.listen(8443, async () => {
   ok('v8: store_config builds the prompt (persona, playbook, contacts, no-code policy)', sys8 && sys8.includes('أنت "سلمان"') && sys8.includes('قاعدة المتجر') && sys8.includes('https://wa.me/1') && sys8.includes('ما فيه كود فعّال') && !sys8.includes('دريب'));
   // Block 3: customer memory
   const ago = d => new Date(Date.now() - d * 86400000).toISOString();
-  db.session_identities.push({ store_id: '676367158', session_id: 'session_mem_returning', customer_id: '501', last_seen: ago(0) },
-    { store_id: '676367158', session_id: 'session_mem_newcust', customer_id: '502', last_seen: ago(0) });
+  db.session_identities.push({ store_id: '676367158', session_id: 'session_mem_returning', customer_id: '501', last_seen: ago(0), verified_at: ago(0) },
+    { store_id: '676367158', session_id: 'session_mem_newcust', customer_id: '502', last_seen: ago(0), verified_at: ago(0) });
   db.orders.push(
     { store_id: '676367158', customer_id: '501', salla_order_id: 'o1', event_type: 'order.created', total_amount: 85, created_at: ago(40), raw_payload: { status_slug: 'payment_pending', items: [{ product_id: '10', name: 'أكيا 250', quantity: 2 }] } },
     { store_id: '676367158', customer_id: '501', salla_order_id: 'o1', event_type: 'order.status.updated', total_amount: 85, created_at: ago(39), raw_payload: { status_slug: 'completed', items: [{ product_id: '10', name: 'أكيا 250', quantity: 2 }] } },
@@ -303,9 +310,23 @@ srv.listen(8443, async () => {
   calls.length = 0;
   r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'هلا' }], sessionId: 'session_mem_guest', firstName: 'سارة' });
   ok('memory: guest gets no memory block (name ignored)', calls[0].system.length === 1);
+  // Identity verification (2026-12-03): history only for a link Salla confirmed.
+  db.orders.push({ store_id: '676367158', customer_id: '701', salla_order_id: 'v1', event_type: 'order.created', total_amount: 50, created_at: ago(20), raw_payload: { status_slug: 'delivered', items: [{ name: 'حراز 250', quantity: 1 }] } });
+  r = await call(h, 'POST', '/api/identify', DRIP, { sessionId: 'session_verify_bad', customerId: '701', customerToken: 'tok_valid_999_abcdefghijklmnop' });
+  r = await call(h, 'POST', '/api/identify', DRIP, { sessionId: 'session_verify_none', customerId: '701' });
+  r = await call(h, 'POST', '/api/identify', DRIP, { sessionId: 'session_verify_good', customerId: '701', customerToken: 'tok_valid_701_abcdefghijklmnop' });
+  const vrow = id => db.session_identities.find(x => x.session_id === id);
+  ok('identify: verified only when Salla confirms the token belongs to the id', r.status === 204 && vrow('session_verify_good').verified_at && !vrow('session_verify_bad').verified_at && !vrow('session_verify_none').verified_at);
+  ok('identify: the token is never stored', !JSON.stringify(db).includes('tok_valid_'));
+  calls.length = 0;
+  r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'اش آخر طلب؟' }], sessionId: 'session_verify_bad' });
+  ok('memory: an unverified link gets no history', calls[0].system.length === 1);
+  calls.length = 0;
+  r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'اش آخر طلب؟' }], sessionId: 'session_verify_good' });
+  ok('memory: a verified link gets the history', calls[0].system[1] && calls[0].system[1].text.includes('حراز 250'));
   // Orders as orders (2026-12-03): newest first with status and every item;
   // an open last order blocks reorder suggestions and past-product lookups.
-  db.session_identities.push({ store_id: '676367158', session_id: 'session_mem_pending', customer_id: '601', last_seen: ago(0) });
+  db.session_identities.push({ store_id: '676367158', session_id: 'session_mem_pending', customer_id: '601', last_seen: ago(0), verified_at: ago(0) });
   db.orders.push(
     ...Array.from({ length: 6 }, (_, i) => ({ store_id: '676367158', customer_id: '601', salla_order_id: 'old' + i, event_type: 'order.created', total_amount: 200, created_at: ago(60 + i * 30), raw_payload: { status_slug: 'delivered', order_date: ago(60 + i * 30).slice(0, 19).replace('T', ' '), items: [{ name: 'حبوب قهوة مختصة برازيلية | أكيا 1 كيلو', quantity: 1 }] } })),
     { store_id: '676367158', customer_id: '601', salla_order_id: 'pods1', event_type: 'order.status.updated', order_status: 'تم التوصيل', total_amount: 180, created_at: ago(32), raw_payload: { status_slug: 'delivered', items: [{ name: 'اليمن حراز | 5 اظرف', quantity: 2 }, { name: 'كولومبيا ديكاف | 5 اظرف', quantity: 1 }] } },
@@ -326,7 +347,7 @@ srv.listen(8443, async () => {
   // Backfill: a logged-in customer with no stored orders gets their pre-install
   // orders from Salla once; other customers' orders in the list are ignored.
   db.stores.push({ salla_store_id: '676367158', is_active: true, access_token: 'AT_DRIP' });
-  db.session_identities.push({ store_id: '676367158', session_id: 'session_mem_backfill', customer_id: '503', last_seen: ago(0) });
+  db.session_identities.push({ store_id: '676367158', session_id: 'session_mem_backfill', customer_id: '503', last_seen: ago(0), verified_at: ago(0) });
   global.fakeOrders = () => ({ data: [
     { id: 9001, reference_id: 11, customer: { id: 503 }, status: { slug: 'completed', name: 'تم التنفيذ' }, date: { date: ago(60) }, total: { amount: 85, currency: 'SAR' }, items: [{ name: 'أكيا 250', quantity: 2 }] },
     { id: 9002, reference_id: 12, customer: { id: 777 }, status: { slug: 'completed' }, items: [{ name: 'كايا 250', quantity: 1 }] }
@@ -338,7 +359,7 @@ srv.listen(8443, async () => {
   r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'هلا' }], sessionId: 'session_mem_newcust' });
   r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'هلا' }], sessionId: 'session_mem_newcust' });
   ok('backfill: customer with no orders checked once, then marked', global.sallaOrderCalls === 2 && db.salla_events.filter(e => e.event_type === 'memory.backfill').length === 2);
-  db.session_identities.push({ store_id: '676367158', session_id: 'session_mem_webhookcust', customer_id: '504', last_seen: ago(0) });
+  db.session_identities.push({ store_id: '676367158', session_id: 'session_mem_webhookcust', customer_id: '504', last_seen: ago(0), verified_at: ago(0) });
   db.orders.push({ store_id: '676367158', customer_id: '504', salla_order_id: 'w1', event_type: 'order.created', total_amount: 50, created_at: ago(1), raw_payload: { status_slug: 'completed', items: [{ name: 'حراز 250', quantity: 1 }] } });
   global.fakeOrders = () => ({ data: [
     { id: 'w1', customer: { id: 504 }, status: { slug: 'completed' }, items: [{ name: 'حراز 250', quantity: 1 }] },

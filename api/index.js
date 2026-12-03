@@ -1011,6 +1011,26 @@ async function handleAppUninstalled(payload) {
   storeOriginCache.at = 0;
 }
 
+// Salla storefront API: the shopper's own token (salla.storage 'token' in
+// the browser) + the store id. Returns true only when Salla says the token's
+// user is this customer id. Any error or mismatch = not verified.
+async function verifySallaCustomer(storeId, customerId, token) {
+  if (typeof token !== 'string' || token.length < 20 || token.length > 4000 || !/^[\w.-]+$/.test(token)) return false;
+  if (!/^\d{1,20}$/.test(String(storeId))) return false;
+  try {
+    const res = await httpsGet('api.salla.dev', '/store/v1/auth/user', {
+      'Authorization': `Bearer ${token}`, 'Store-Identifier': String(storeId), 'Accept': 'application/json'
+    });
+    const id = res && res.data && (res.data.id != null ? res.data.id : null);
+    const ok = id != null && String(id) === customerId;
+    if (!ok) console.warn('identify not verified', storeId, res && (res.status || (res.error && res.error.code) || 'no id'));
+    return ok;
+  } catch (err) {
+    console.warn('identify verification failed', storeId, err.message);
+    return false;
+  }
+}
+
 function httpsGet(hostname, pathStr, headers) {
   return new Promise((resolve, reject) => {
     const req = https.request({ hostname, path: pathStr, method: 'GET', headers }, (res) => {
@@ -2119,16 +2139,22 @@ module.exports = async (req, res) => {
 
   if (urlPath === '/api/identify' && req.method === 'POST') {
     if (!storeId) return res.status(403).json({ error: 'Forbidden origin' });
-    const { sessionId, customerId } = req.body || {};
+    const { sessionId, customerId, customerToken } = req.body || {};
     const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim();
     if (typeof sessionId !== 'string' || !/^session_[\w]{6,60}$/.test(sessionId) ||
         !/^\d{1,20}$/.test(String(customerId || ''))) {
       return res.status(400).json({ error: 'invalid' });
     }
     if (rateLimited(null, ip)) return res.status(429).json({ error: 'rate limited' });
+    // The browser's claim is only trusted for attribution. Order history is
+    // shown only for a verified link: Salla confirms the shopper's own login
+    // token belongs to this customer id. The token is used once and never
+    // stored or logged; only the returned id is read.
+    const verified = await verifySallaCustomer(storeId, String(customerId), customerToken);
     const r = await sb('POST', '/session_identities?on_conflict=store_id,session_id,customer_id', {
       store_id: storeId, session_id: sessionId, customer_id: String(customerId),
-      last_seen: new Date().toISOString()
+      last_seen: new Date().toISOString(),
+      ...(verified ? { verified_at: new Date().toISOString() } : {})
     }, 'resolution=merge-duplicates,return=minimal');
     if (!r.ok) console.error('identify insert failed:', r.status);
     return res.status(204).end();
