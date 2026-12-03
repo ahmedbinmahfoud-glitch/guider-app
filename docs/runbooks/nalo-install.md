@@ -37,5 +37,5 @@ Nalo's Salla store id is **71470216** (read from the storefront's `salla.config`
 
 ## Rollback
 - Bot misbehaving: remove `71470216` from `TOOLS_STORES` and redeploy. The bot then falls back to prompt mode, which has no perfume catalog, so prefer the next option.
-- Hiding the widget: set env `WIDGET_OFF_STORES=71470216` on production and redeploy. `/api/widget-config` then returns `disabled` (the widget hides within ~1 min of cache) and chat answers 503. The Salla app stays installed.
+- Hiding the widget: set env `WIDGET_OFF_STORES=71470216` on production and redeploy. `/api/widget-config` then returns `disabled` (the widget hides within ≈ 5 min, the config cache) and chat answers 503. The Salla app stays installed.
 - Never uninstall the app as a quick fix (Salla's terms): contact Salla.
