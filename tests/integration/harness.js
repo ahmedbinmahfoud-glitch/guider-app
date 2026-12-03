@@ -6,6 +6,15 @@ const log = [];
 function match(row, q) {
   for (const [k, v] of q) {
     if (['select','order','limit','on_conflict'].includes(k)) continue;
+    if (k === 'or') {
+      const any = v.replace(/^\(|\)$/g, '').split(',').some(c => {
+        const [col, o, ...rest] = c.split('.'); const want = rest.join('.');
+        return o === 'is' ? (want === 'null' ? row[col] == null : String(row[col]) === want)
+          : o === 'neq' ? String(row[col]) !== want : o === 'eq' ? String(row[col]) === want : false;
+      });
+      if (!any) return false;
+      continue;
+    }
     const [op, val] = [v.slice(0, v.indexOf('.')), v.slice(v.indexOf('.') + 1)];
     const cell = k.includes('->>') ? ((row[k.split('->>')[0]] || {})[k.split('->>')[1]]) : row[k];
     if (op === 'eq' && String(cell) !== val) return false;
@@ -254,8 +263,16 @@ srv.listen(8443, async () => {
   calls.length = 0;
   global.fakeClaude = async (params) => { calls.push(params); return { usage: {}, stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't' + calls.length, name: 'search_products', input: { query: 'فيمتو', include_unavailable: true } }] }; };
   r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'فيمتو؟' }], sessionId: 'session_regress_tools2' });
-  ok('tools: loop is capped and the last round disables tools', calls.length === 5 && calls[4].tool_choice && calls[4].tool_choice.type === 'none' && r.status === 200);
+  ok('tools: loop is capped and the last round disables tools', calls.length === 4 && calls[3].tool_choice && calls[3].tool_choice.type === 'none' && r.status === 200);
   ok('tools: unavailable shown only when asked', JSON.parse(calls[1].messages.at(-1).content[0].content).results[0].sizes[0].available === false);
+  calls.length = 0;
+  global.fakeClaude = async (params) => { calls.push(params); return { usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: 'ثباته عالي، تقدر تتوقع ٨ ساعات وأكثر على البشرة، وفوحانه معتدل.\n- أو دو تواليت أخف (٤–٦ ساعات تقريباً).' }] }; };
+  r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'هلا' }, { role: 'assistant', content: 'هلا' }, { role: 'user', content: 'Baccarat Rouge 540' }], sessionId: 'session_regress_lang1' });
+  ok('language: a Latin perfume name in an Arabic chat is not a switch to English', !calls[0].system.some(b => /Reply entirely in English/.test(b.text)));
+  ok('longevity: hours not backed by product data are removed', r.body.reply === 'ثباته عالي، وفوحانه معتدل.\n- أو دو تواليت أخف.');
+  calls.length = 0;
+  r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'Do you have something like Aventus but cheaper?' }], sessionId: 'session_regress_lang2' });
+  ok('language: an English sentence switches to English', calls[0].system.some(b => /Reply entirely in English/.test(b.text)));
   calls.length = 0;
   global.fakeClaude = async (params) => { calls.push(params); return calls.length === 1
     ? { usage: {}, stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'v1', name: 'search_products', input: { query: 'فيمتو' } }] }
@@ -263,6 +280,14 @@ srv.listen(8443, async () => {
   r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'ابي فيمتو' }], sessionId: 'session_regress_oos' });
   const oos = JSON.parse(calls[1].messages.at(-1).content[0].content);
   ok('tools: a name search matching only sold-out products returns them with an out-of-stock note', oos.count === 1 && oos.results[0].sizes[0].available === false && /نافد حالياً/.test(oos.note));
+  {
+    const here = require('path').dirname(process.argv[2]);
+    const paths = [];
+    const fakeSb = async (m, path) => { paths.push(path); return { ok: true, data: [] }; };
+    await require(here + '/../lib/catalog').createCatalog(fakeSb).load('X');
+    await require(here + '/../lib/perfume-catalog').createPerfumeCatalog(fakeSb).load('Y');
+    ok('hidden products are excluded when both catalogs load', paths.length === 2 && paths.every(p => p.includes('or=(status.is.null,status.neq.hidden)')));
+  }
   calls.length = 0;
   global.fakeClaude = async (params) => { calls.push(params); return { usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: `العفو! 🙂\nتقدر تطلب [أكيا](${U(10)}) من الزر تحت 👇\n• ٢٥٠ جرام — ٤٢.٥٥ ريال\nCHOICES: [أخذ أكيا]` }] }; };
   r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'assistant', content: 'أرشّحلك أكيا' }, { role: 'user', content: 'خلصت، شكراً' }], sessionId: 'session_regress_bye' });
