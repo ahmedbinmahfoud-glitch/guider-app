@@ -8,6 +8,15 @@ Nalo's Salla store id is **71470216** (read from the storefront's `salla.config`
 - Automatic enrichment (#52) starts by itself when the first full sync ends, because the store's vertical is `perfume`.
 - Alerts (#54) cover Nalo automatically: errors, widget presence, sync and enrich failures, latency.
 
+## Test mode (Ahmed, 2026-12-03)
+Nalo installs in test mode: production `WIDGET_TEST_ONLY_STORES=71470216`. Visitors don't see the widget. Ahmed sees it on any device after opening `https://naloksa.com/?guider=test` once (`?guider=off` to stop).
+Open to everyone only on Ahmed's decision, after all three hold:
+1. Enrichment ≥ 95% of visible available products.
+2. The Nalo regression on the live catalog passes.
+3. Latency is under 8 s.
+
+Then remove `71470216` from the env and redeploy.
+
 ## Saturday 2026-12-05
 1. **Ahmed:** upgrades Vercel to Pro.
 2. **Agent:** confirms the plan via the API, then adds the 15-minute `/api/cron/alerts` cron (PR).
