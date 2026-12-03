@@ -651,6 +651,15 @@ srv.listen(8443, async () => {
   process.env.WIDGET_OFF_STORES = '';
   const back = await call(h, 'GET', '/api/widget-config', DRIP, undefined);
   ok('kill switch: widget-config says disabled and chat answers 503 for that store only', r.body.disabled === true && r503.status === 503 && back.body.disabled !== true);
+
+  // Test mode (Nalo before opening to everyone)
+  process.env.WIDGET_TEST_ONLY_STORES = '676367158';
+  r = await call(h, 'GET', '/api/widget-config', DRIP, undefined);
+  const tPublic = await call(h, 'POST', '/api/index', DRIP, { messages: msg, sessionId: 'session_tm_1' });
+  const tTester = await call(h, 'POST', '/api/index', DRIP, { messages: msg, sessionId: 'session_tm_2', test: true });
+  const tRegress = await call(h, 'POST', '/api/index', DRIP, { messages: msg, sessionId: 'session_regress_tm' });
+  process.env.WIDGET_TEST_ONLY_STORES = '';
+  ok('test mode: config flags test_only; chat answers testers and regression only', r.body.test_only === true && tPublic.status === 503 && tTester.status === 200 && tRegress.status === 200);
   global.fakeClaude = null;
   process.env.TOOLS_STORES = ''; global.fakeClaude = null;
   global.fakeClaude = async () => ({ usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: 'مش متوفر دلوقتي، ليه كده؟ أقرب شي ليه البديل\nCHOICES: [عايز بديل]' }] });

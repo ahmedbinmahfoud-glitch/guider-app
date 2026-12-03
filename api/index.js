@@ -1032,6 +1032,9 @@ async function enrichCoverage(storeIds) {
 // Per-store kill switch: env WIDGET_OFF_STORES (comma-separated store ids)
 // hides the widget (via /api/widget-config) and stops chat answers, without
 // touching the Salla app. For incidents; takes effect on redeploy.
+// Test mode: env WIDGET_TEST_ONLY_STORES. The widget shows only to browsers
+// that opened ?guider=test, and chat answers only requests marked test.
+const widgetTestOnly = storeId => (process.env.WIDGET_TEST_ONLY_STORES || '').split(',').map(s => s.trim()).filter(Boolean).includes(String(storeId));
 const widgetOff = storeId => (process.env.WIDGET_OFF_STORES || '').split(',').map(s => s.trim()).filter(Boolean).includes(String(storeId));
 
 // product.* webhooks carry the product in `data`.
@@ -2307,7 +2310,7 @@ module.exports = async (req, res) => {
     const profile = await storeProfile(storeId);
     res.setHeader('Cache-Control', 'public, max-age=300');
     res.setHeader('Vary', 'Origin');
-    return res.json(profile.widget || {});
+    return res.json({ ...(profile.widget || {}), ...(widgetTestOnly(storeId) ? { test_only: true } : {}) });
   }
 
   // Catalog enrichment (perfume metadata from product descriptions). Preview
@@ -2396,6 +2399,9 @@ module.exports = async (req, res) => {
     try {
       if (!storeId) return res.status(403).json({ error: 'Forbidden origin' });
       if (widgetOff(storeId)) return res.status(503).json({ error: 'Widget disabled for this store' });
+      if (widgetTestOnly(storeId) && (req.body || {}).test !== true && !String((req.body || {}).sessionId || '').startsWith('session_regress_')) {
+        return res.status(503).json({ error: 'Store in test mode' });
+      }
 
       const { messages, sessionId, firstName, ctx, page, guest, test_orders: testOrders } = req.body;
       if (!messages || !Array.isArray(messages)) {

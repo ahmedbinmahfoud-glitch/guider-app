@@ -14,6 +14,17 @@
   })();
   let messages = [];
 
+  // Test mode: a store in test mode (server env WIDGET_TEST_ONLY_STORES)
+  // shows the widget only to browsers that opened a page with ?guider=test
+  // (remembered on this device; ?guider=off forgets it).
+  let testMode = false;
+  try {
+    const q = new URLSearchParams(location.search).get('guider');
+    if (q === 'test') localStorage.setItem('guider_test', '1');
+    if (q === 'off') localStorage.removeItem('guider_test');
+    testMode = localStorage.getItem('guider_test') === '1';
+  } catch (e) {}
+
   // One visitor = one session for 30 days, across tabs and visits, so an
   // order placed days after the chat can still be attributed to it.
   const SESSION_KEY = 'guider_session';
@@ -480,11 +491,18 @@
     document.getElementById('guider-bubble').textContent = ON_PRODUCT_PAGE ? ui.pdp_bubble : ui.bubble;
   }
   applyUi();
+  // The button stays hidden until the store's config says it may show:
+  // kill switch (disabled) and test mode decide before anything is visible.
+  const fabEl = document.getElementById('guider-fab');
+  fabEl.style.display = 'none';
   fetch(API + '/api/widget-config').then(function(r) { return r.ok ? r.json() : null; }).then(function(cfg) {
-    // Kill switch (server env WIDGET_OFF_STORES): hide everything visible.
-    if (cfg && cfg.disabled === true) { ['guider-fab', 'guider-widget'].forEach(function(id) { const el = document.getElementById(id); if (el) el.style.display = 'none'; }); return; }
+    if (cfg && (cfg.disabled === true || (cfg.test_only === true && !testMode))) {
+      ['guider-fab', 'guider-widget'].forEach(function(id) { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
+      return;
+    }
     if (cfg && typeof cfg === 'object') { Object.keys(ui).forEach(function(k) { if (typeof cfg[k] === 'string' && cfg[k]) ui[k] = cfg[k]; }); applyUi(); }
-  }).catch(function() {});
+    fabEl.style.display = '';
+  }).catch(function() { fabEl.style.display = ''; });
   if (ON_PRODUCT_PAGE) {
     document.getElementById('guider-fab').classList.add('guider-pdp');
     const bw = document.getElementById('guider-bubble-wrap');
@@ -680,7 +698,7 @@
       const res = await fetch(`${API}/api/index`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages, sessionId, firstName, guest: isGuest, stream: true, ctx: visitContext(), page: location.pathname.slice(0, 200) })
+        body: JSON.stringify({ messages, sessionId, firstName, guest: isGuest, stream: true, ctx: visitContext(), page: location.pathname.slice(0, 200), test: testMode })
       });
       if (res.ok) contextSent = true;
       const type = res.headers.get('content-type') || '';
