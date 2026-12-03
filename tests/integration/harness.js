@@ -18,9 +18,9 @@ function match(row, q) {
     const [op, val] = [v.slice(0, v.indexOf('.')), v.slice(v.indexOf('.') + 1)];
     const cell = k.includes('->>') ? ((row[k.split('->>')[0]] || {})[k.split('->>')[1]]) : row[k];
     if (op === 'eq' && String(cell) !== val) return false;
-    if (op === 'gte' && !(row[k] >= val)) return false;
-    if (op === 'lt' && !(row[k] < val)) return false;
-    if (op === 'lte' && !(row[k] <= val)) return false;
+    if (op === 'gte' && !(cell >= val)) return false;
+    if (op === 'lt' && !(cell < val)) return false;
+    if (op === 'lte' && !(cell <= val)) return false;
     if (op === 'in' && !val.slice(1, -1).split(',').includes(String(cell))) return false;
     if (op === 'is' && val === 'null' && !(row[k] === null || row[k] === undefined)) return false;
     if (op === 'not' && val === 'is.null' && (row[k] === null || row[k] === undefined)) return false;
@@ -31,7 +31,15 @@ const srv = https.createServer({ key: fs.readFileSync('k.pem'), cert: fs.readFil
   let b = ''; req.on('data', c => b += c); req.on('end', () => {
     const u = new URL(req.url, 'https://x'); const t = u.pathname.replace('/rest/v1/', ''); const q = [...u.searchParams];
     log.push(req.method + ' ' + t);
-    if (req.method === 'GET') { res.end(JSON.stringify(db[t].filter(r => match(r, q)).slice(0, Number(u.searchParams.get('limit')) || 999))); return; }
+    if (req.method === 'GET') {
+      // products_enrich_queue: the view of the same name (new or changed, visible, not manual).
+      const src = t === 'products_enrich_queue' ? db.products.filter(p => !p.removed_at && p.status !== 'hidden' && p.content_hash &&
+        (p.metadata || {}).source !== 'manual' && (!(p.metadata || {}).vertical || (p.metadata || {}).enrich_hash !== p.content_hash)) : db[t];
+      const aliases = (u.searchParams.get('select') || '').split(',').filter(c => c.includes('->>')).map(c => c.split('->>'));
+      const rows = src.filter(r => match(r, q)).slice(0, Number(u.searchParams.get('limit')) || 999)
+        .map(r => aliases.length ? { ...r, ...Object.fromEntries(aliases.map(([c, f]) => [f, (r[c] || {})[f]])) } : r);
+      res.end(JSON.stringify(rows)); return;
+    }
     const body = b ? JSON.parse(b) : null;
     if (req.method === 'POST') {
       const oc = u.searchParams.get('on_conflict');
@@ -513,6 +521,66 @@ srv.listen(8443, async () => {
   const bad = await call(h, 'POST', '/api/login-event', DRIP, { sessionId: 'session_login_guest1', action: 'phone' });
   ok('login events: declined stored, unknown action rejected', r.status === 204 && bad.status === 400 &&
     db.salla_events.some(e => e.event_type === 'widget.login_declined' && e.raw_payload.session_id === 'session_login_guest1'));
+
+  // Automatic perfume enrichment (approved 2026-12-03: Sonnet, cap 500/day).
+  {
+    const kicks = []; global.__guiderKickJob = (path, job) => { kicks.push({ path, job }); return true; };
+    const ecalls = [];
+    global.fakeClaude = async (params) => {
+      ecalls.push(params);
+      const low = /بدون وصف/.test(params.messages[0].content);
+      return { usage: {}, content: [{ type: 'tool_use', name: 'save_perfume', input: { line: 'عود ملكي', kind: 'perfume', gender: 'men', concentration: 'EDP', tester: false,
+        families: ['عودي'], notes: { top: ['زعفران'], heart: ['ورد'], base: ['عود'] }, source: low ? 'none' : 'description', confidence: low ? 'low' : 'high' } }] };
+    };
+    db.store_config.push({ store_id: '5151', persona: { name: 'أريج', store_name: 'عطور' }, rules: { vertical: 'perfume' } });
+    const hook = data => call(h, 'POST', '/api/salla/webhook', { authorization: 'Bearer privatesecret' }, { event: 'product.updated', merchant: 5151, data });
+    await hook({ id: 701, name: 'عود ملكي ١٠٠ مل', status: 'sale', is_available: true, price: { amount: 300 }, brand: { name: 'دار' }, categories: [{ id: 1, name: 'رجالي' }], description: 'يفتتح بالزعفران' });
+    const prod = () => db.products.find(p => p.store_id === '5151' && p.salla_product_id === '701');
+    ok('enrich: a perfume product webhook stores a content hash and kicks a signed enrich run', /^[0-9a-f]{40}$/.test(prod().content_hash) &&
+      kicks.length === 1 && kicks[0].path === '/api/internal/enrich' && kicks[0].job.store === '5151' && !kicks[0].job.chained);
+    r = await call(h, 'POST', '/api/internal/enrich', {}, { ...kicks[0].job, store: '676367158' });
+    ok('enrich: tampered job rejected', r.status === 401);
+    r = await call(h, 'POST', '/api/internal/enrich', {}, kicks[0].job);
+    await new Promise(res => setTimeout(res, 50));
+    const m = prod().metadata || {};
+    ok('enrich: run accepted, Sonnet forced to save_perfume, metadata merged with enrich_hash, outcome logged', r.status === 202 && ecalls.length === 1 &&
+      ecalls[0].tool_choice.name === 'save_perfume' && ecalls[0].messages[0].content.includes('رجالي') && m.vertical === 'perfume' && m.enrich_hash === prod().content_hash &&
+      db.salla_events.some(e => e.store_id === '5151' && e.event_type === 'catalog.enrich_done' && e.raw_payload.enriched === 1 && e.raw_payload.queue_empty));
+    kicks.length = 0;
+    await hook({ id: 701, name: 'عود ملكي ١٠٠ مل', status: 'sale', is_available: true, price: { amount: 280 }, brand: { name: 'دار' }, categories: [{ id: 1, name: 'رجالي' }], description: 'يفتتح بالزعفران' });
+    ok('enrich: a price-only change does not re-queue the product', kicks.length === 0);
+    await hook({ id: 701, name: 'عود ملكي ١٠٠ مل', status: 'sale', is_available: true, price: { amount: 280 }, brand: { name: 'دار' }, categories: [{ id: 1, name: 'رجالي' }], description: 'بدون وصف' });
+    ecalls.length = 0;
+    r = await call(h, 'POST', '/api/internal/enrich', {}, kicks[0].job);
+    await new Promise(res => setTimeout(res, 50));
+    ok('enrich: a description change re-queues it; a second trigger within 2 min is skipped (lock)', kicks.length === 1 && ecalls.length === 0);
+    const chained = { store: '5151', chained: true, ts: Date.now() };
+    chained.sig = require('crypto').createHmac('sha256', 'guider-enrich:' + process.env.SALLA_PRIVATE_CLIENT_SECRET).update(['5151', 1, chained.ts].join('|')).digest('hex');
+    r = await call(h, 'POST', '/api/internal/enrich', {}, chained);
+    await new Promise(res => setTimeout(res, 50));
+    ok('enrich: a chained run goes through the lock and re-enriches the changed product', r.status === 202 && ecalls.length === 1 && prod().metadata.enrich_hash === prod().content_hash);
+    const pc = require(require('path').dirname(process.argv[2]) + '/../lib/perfume-catalog').createPerfumeCatalog(async () => ({ ok: true, data: [prod()] }));
+    const found = await pc.search('5151', { query: 'عود ملكي' });
+    const byNote = await pc.search('5151', { query: 'زعفران' });
+    ok('enrich: notes without a source are hidden from the bot and never matched', found.results[0] && found.results[0].notes_unverified === true &&
+      found.results[0].notes.top.length === 0 && byNote.results.length === 0);
+    // Daily cap: 500 enriched today (any store) stops the run before Claude.
+    const filler = Array.from({ length: 500 }, (_, i) => ({ store_id: 'capfill', salla_product_id: 'c' + i, metadata: { enriched_at: new Date().toISOString() } }));
+    db.products.push(...filler);
+    await hook({ id: 702, name: 'مسك أبيض', status: 'sale', is_available: true, price: { amount: 90 }, description: 'مسك' });
+    ecalls.length = 0; kicks.length = 0;
+    const capJob = { store: '5151', chained: true, ts: Date.now() };
+    capJob.sig = require('crypto').createHmac('sha256', 'guider-enrich:' + process.env.SALLA_PRIVATE_CLIENT_SECRET).update(['5151', 1, capJob.ts].join('|')).digest('hex');
+    await call(h, 'POST', '/api/internal/enrich', {}, capJob);
+    await new Promise(res => setTimeout(res, 50));
+    ok('enrich: the daily cap of 500 stops the run with no Claude call and no hand-off', ecalls.length === 0 && kicks.length === 0 &&
+      db.salla_events.filter(e => e.store_id === '5151' && e.event_type === 'catalog.enrich_done').at(-1).raw_payload.capped === true);
+    db.products = db.products.filter(p => p.store_id !== 'capfill');
+    kicks.length = 0;
+    await call(h, 'POST', '/api/salla/webhook', { authorization: 'Bearer privatesecret' }, { event: 'product.updated', merchant: 'S1', data: { id: 2, name: 'روينزوري كيلو', status: 'sale', is_available: true, price: { amount: 99 } } });
+    ok('enrich: coffee stores never trigger enrichment', kicks.length === 0);
+    global.__guiderKickJob = null; global.fakeClaude = null;
+  }
   global.fakeClaude = null;
   process.env.TOOLS_STORES = ''; global.fakeClaude = null;
   global.fakeClaude = async () => ({ usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: 'مش متوفر دلوقتي، ليه كده؟ أقرب شي ليه البديل\nCHOICES: [عايز بديل]' }] });
