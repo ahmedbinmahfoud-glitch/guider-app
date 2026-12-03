@@ -243,14 +243,23 @@ const CART_NOTE = `🛒 زر السلة مفعّل: تحت ردك يظهر زر 
 // letters to tell ("ok" doesn't). The prompt alone let Arabic replies through
 // to English messages.
 const ENGLISH_NOTE = `🌐 The customer is writing in English. Reply entirely in English. The CHOICES line must be in English too (e.g. CHOICES: [Get 250g] [Get 1kg] [Show me the recipe]) — this overrides the Arabic CHOICES examples. Write product names in English (e.g. أكيا → Akia) but keep each link URL exactly as the search tool returned it. Prices in SAR.`;
+// English only when the customer writes an English sentence. A perfume or
+// brand name in Latin letters ("Baccarat Rouge 540", "Fellow ode 2") is not
+// a language switch (Nalo regression 2026-12-02).
+const EN_FUNCTION_WORDS = /\b(i|i'm|im|you|your|do|does|did|have|has|want|need|looking|for|something|like|similar|cheaper|please|what|which|how|can|could|would|is|are|the|an|and|but|with|my|me|recommend|price|much|any|this|that|it|hi|hello|hey|thanks|thank|good|best|buy|order|gift|smell|scent|coffee)\b/i;
 function customerWritesEnglish(messages) {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    if (!m || m.role !== 'user' || typeof m.content !== 'string') continue;
-    const latin = (m.content.match(/[A-Za-z]/g) || []).length;
-    const arabic = (m.content.match(/[\u0621-\u064A]/g) || []).length;
+  const users = messages.filter(m => m && m.role === 'user' && typeof m.content === 'string');
+  for (let i = users.length - 1; i >= 0; i--) {
+    const t = users[i].content;
+    const latin = (t.match(/[A-Za-z]/g) || []).length;
+    const arabic = (t.match(/[\u0621-\u064A]/g) || []).length;
     if (latin + arabic < 4) continue;
-    return latin > arabic * 2;
+    if (latin <= arabic * 2) return false;
+    if (EN_FUNCTION_WORDS.test(t)) return true;
+    // Latin without English words: a name. English only if the customer has
+    // never written Arabic in this conversation and wrote several words.
+    const earlierArabic = users.slice(0, i).some(m => /[\u0621-\u064A]{2}/.test(m.content));
+    return !earlierArabic && t.trim().split(/\s+/).length >= 4;
   }
   return false;
 }
@@ -1715,7 +1724,7 @@ function lineStreamer(emit, allowed) {
     if (line.includes('CHOICES:')) { stopped = true; return; }
     const flat = tableLine(line);
     if (flat === null) return;
-    emit({ t: 'line', text: enforceSaudi(keepAllowedLinks(flat, allowed)).text });
+    emit({ t: 'line', text: enforceSaudi(keepAllowedLinks(dropUnbackedHours(flat, allowed), allowed)).text });
     sent++;
   }
   return {
@@ -1770,7 +1779,28 @@ function goodbyeOnly(text) {
   return out || 'العفو، بالعافية مقدماً 🙂 أنا هنا لو احتجت شي.';
 }
 
+// Longevity in hours only when a looked-up product's own data states it
+// (perfume regression 2026-12-02: "٨ ساعات وأكثر" invented). Other clauses
+// mentioning hours are removed; the sentence around them stays.
+const HOURS_RE = /[0-9٠-٩]+(?:\s*[-–—]\s*[0-9٠-٩]+)?\+?\s*(?:ساعة|ساعات|ساعه|hours?|hrs?)|(?:يمتد|يدوم|يثبت|يبقى|يستمر|تمتد|تدوم|تثبت|تبقى|lasts?)[^\n،,.]{0,25}(?:لأيام|أيام|ايام|يومين|for days)/i;
+function dropUnbackedHours(text, allowed) {
+  const backed = [...(allowed || [])].filter(x => typeof x === 'string' && x.startsWith('longevity:')).join(' ');
+  const toLatin = s => s.replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  return text.split('\n').map(line => {
+    if (!HOURS_RE.test(line)) return line;
+    const n = (toLatin(line).match(/[0-9]+/g) || []);
+    if (n.length && n.every(x => toLatin(backed).includes(x))) return line;
+    line = line.replace(/\s*\([^()]*\)/g, m => (HOURS_RE.test(m) ? '' : m));
+    if (!HOURS_RE.test(line)) return line;
+    const parts = line.split(/(\s*[،,؛;]\s*|\s+—\s+|\.\s+)/);
+    const kept = [];
+    for (let i = 0; i < parts.length; i += 2) if (!HOURS_RE.test(parts[i])) kept.push(parts[i], parts[i + 1] || '');
+    return kept.join('').replace(/\(\s*\)/g, '').replace(/\s*[،,؛;—]\s*$/, '').replace(/\s{2,}/g, ' ').trim();
+  }).filter((l, i, a) => l || (a[i - 1] !== '' && a[i - 1] !== undefined)).join('\n');
+}
+
 function finishToolReply(text, allowed) {
+  text = dropUnbackedHours(text, allowed);
   const cut = text.indexOf('CHOICES:');
   const body = cut === -1 ? text : text.slice(0, cut);
   const tail = cut === -1 ? '' : text.slice(cut).replace(/\[([^\]]+)\]\([^)]*\)/g, '[$1]');
@@ -1779,7 +1809,10 @@ function finishToolReply(text, allowed) {
 
 // Tool mode: Claude calls search_products (up to 4 rounds), then answers.
 // Only product URLs returned by the tool survive in the reply.
-const MAX_TOOL_ROUNDS = 4;
+// 3 rounds: searches go in parallel within a round, so a fourth round only
+// added seconds (Nalo 'similar to X' took up to 24 s).
+const MAX_TOOL_ROUNDS = 3;
+const SIMILAR_RE = /(يشبه|شبيه|يشابه|زي|مثل|قريب من|قريبة من|نفس (?:ريحة|ريحه|طابع|ستايل)|أحب|احب|حبيت|يعجبني|عاجبني|بديل|\blike\b|similar|alternative|dupe)/i;
 async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, page, guest) {
   const allowed = new Set();
   const texts = [];
@@ -1816,6 +1849,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
   if (canAskLogin) system.push({ type: 'text', text: LOGIN_NOTE });
   else if (loginCandidate && loginSeen && !mem) system.push({ type: 'text', text: LOGIN_SEEN_NOTE });
   const tools = canAskLogin ? [...cat.TOOLS, LOGIN_TOOL] : cat.TOOLS;
+  let answerWithoutTools = false;
   const named = [];
   for (const m of [...convo].reverse()) {
     if (named.length >= 4) break;
@@ -1844,16 +1878,32 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
     }
   }
   if (named.length && convo.length && convo[convo.length - 1].role === 'user') {
-    const out = await cat.lookup(storeId, named);
+    const lastUser = String(convo[convo.length - 1].content || '');
+    // "Something like X" with X in the catalog: the closest perfumes are
+    // computed here so the bot answers in one round (was 3 rounds, 17–23 s).
+    const wantsSimilar = typeof cat.similarTo === 'function' && SIMILAR_RE.test(lastUser);
+    const [out, sim] = await Promise.all([
+      cat.lookup(storeId, named),
+      wantsSimilar ? cat.similarTo(storeId, named[0]).catch(() => null) : null
+    ]);
     collectUrls(out, allowed);
     convo.push({ role: 'assistant', content: [{ type: 'tool_use', id: 'auto_lookup', name: 'search_products', input: { query: named.join('، '), include_unavailable: true } }] });
     convo.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'auto_lookup', content: JSON.stringify(out) }] });
+    if (sim && sim.count) {
+      answerWithoutTools = true;
+      collectUrls(sim, allowed);
+      sim.note = 'هذي أقرب العطور المتوفرة لنوتات العطر المرجعي، محسوبة مسبقاً. لو العطر المرجعي نفسه متوفر اعرضه أولاً، ثم أفضل بديلين من هنا. جاوب مباشرة بدون بحث إضافي.';
+      convo.push({ role: 'assistant', content: [{ type: 'tool_use', id: 'similar_auto', name: 'search_products', input: { similar_notes: sim.reference_notes } }] });
+      convo.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'similar_auto', content: JSON.stringify(sim) }] });
+    }
   }
   if (m) m.prep_ms = Date.now() - m.started;
   let retriedEmpty = false;
   let loginPreText = '';
   for (let round = 0; ; round++) {
-    const last = round >= MAX_TOOL_ROUNDS;
+    // With the similar perfumes precomputed, the first round answers directly
+    // (one model call instead of three).
+    const last = round >= MAX_TOOL_ROUNDS || (round === 0 && answerWithoutTools);
     const params = {
       model: MODEL,
       max_tokens: 1200,
@@ -1878,12 +1928,13 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
       if (loginPreText && text && !text.includes(loginPreText.trim().slice(0, 40))) final = loginPreText.trim() + '\n\n' + text;
       // Rare: a round ends with no text at all. Retry once with tools off
       // instead of sending the shopper an empty bubble.
-      if (!final.trim() && !retriedEmpty && !last && response.stop_reason !== 'tool_use') {
+      if (!final.trim() && !retriedEmpty && response.stop_reason !== 'tool_use') {
         retriedEmpty = true;
         console.error('empty reply, retrying', storeId);
         convo.push({ role: 'assistant', content: response.content && response.content.length ? response.content : [{ type: 'text', text: '…' }] });
         convo.push({ role: 'user', content: 'كمّل ردك على سؤالي.' });
         round = MAX_TOOL_ROUNDS - 1;
+        answerWithoutTools = false;
         continue;
       }
       const done = finishToolReply(final || 'صار عندي تعليق بسيط، ممكن تعيد سؤالك؟ 🙂', allowed);

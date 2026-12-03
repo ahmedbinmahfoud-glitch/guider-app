@@ -9,6 +9,7 @@
 //   4. the dialect filter has nothing left to fix (enforceSaudi finds no change)
 //
 //   node scripts/regression-check.js <report.json> --store=<store_id> [--catalog=<file.json>]
+//     [--max-ms=8000 --categories=similar,by_name]   (5. latency budget per case)
 //
 // Catalog source: --catalog (a JSON array of {salla_product_id, name, price,
 // is_available}) or, without it, the Supabase Management API query endpoint
@@ -79,6 +80,9 @@ function productIds(text) {
     for (const v of prices(reply)) {
       if (!priceSet.some(x => Math.abs(x - v) < 0.011)) issues.push(`price ${v} ريال matches no catalog price`);
     }
+    const maxMs = Number(opt('max-ms')) || 0;
+    const cats = opt('categories').split(',').filter(Boolean);
+    if (maxMs && (!cats.length || cats.includes(r.category)) && r.ms > maxMs) issues.push(`slow: ${r.ms} ms > ${maxMs} ms`);
     const dialect = enforceSaudi(reply);
     if (dialect.changes.length) issues.push(`dialect: ${dialect.changes.map(c => `${c.wrong}→${c.right}`).join(', ')}`);
     if (issues.length) failures++;
