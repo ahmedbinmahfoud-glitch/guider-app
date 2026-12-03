@@ -481,6 +481,8 @@
   }
   applyUi();
   fetch(API + '/api/widget-config').then(function(r) { return r.ok ? r.json() : null; }).then(function(cfg) {
+    // Kill switch (server env WIDGET_OFF_STORES): hide everything visible.
+    if (cfg && cfg.disabled === true) { ['guider-fab', 'guider-widget'].forEach(function(id) { const el = document.getElementById(id); if (el) el.style.display = 'none'; }); return; }
     if (cfg && typeof cfg === 'object') { Object.keys(ui).forEach(function(k) { if (typeof cfg[k] === 'string' && cfg[k]) ui[k] = cfg[k]; }); applyUi(); }
   }).catch(function() {});
   if (ON_PRODUCT_PAGE) {

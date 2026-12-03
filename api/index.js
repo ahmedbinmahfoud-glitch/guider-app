@@ -1029,6 +1029,11 @@ async function enrichCoverage(storeIds) {
   return out;
 }
 
+// Per-store kill switch: env WIDGET_OFF_STORES (comma-separated store ids)
+// hides the widget (via /api/widget-config) and stops chat answers, without
+// touching the Salla app. For incidents; takes effect on redeploy.
+const widgetOff = storeId => (process.env.WIDGET_OFF_STORES || '').split(',').map(s => s.trim()).filter(Boolean).includes(String(storeId));
+
 // product.* webhooks carry the product in `data`.
 async function handleProductEvent(storeId, eventType, payload) {
   const p = payload && payload.data;
@@ -2298,6 +2303,7 @@ module.exports = async (req, res) => {
   // from store_config.persona.widget; the widget keeps its defaults if absent.
   if (urlPath === '/api/widget-config' && req.method === 'GET') {
     if (!storeId) return res.status(403).json({ error: 'Forbidden origin' });
+    if (widgetOff(storeId)) { res.setHeader('Cache-Control', 'public, max-age=60'); res.setHeader('Vary', 'Origin'); return res.json({ disabled: true }); }
     const profile = await storeProfile(storeId);
     res.setHeader('Cache-Control', 'public, max-age=300');
     res.setHeader('Vary', 'Origin');
@@ -2389,6 +2395,7 @@ module.exports = async (req, res) => {
   if (urlPath === '/api/index' && req.method === 'POST') {
     try {
       if (!storeId) return res.status(403).json({ error: 'Forbidden origin' });
+      if (widgetOff(storeId)) return res.status(503).json({ error: 'Widget disabled for this store' });
 
       const { messages, sessionId, firstName, ctx, page, guest, test_orders: testOrders } = req.body;
       if (!messages || !Array.isArray(messages)) {
