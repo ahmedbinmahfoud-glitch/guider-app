@@ -10,6 +10,7 @@ answer every time: the regression set checks consistency, not just correctness.
 - Steps (Ahmed, 2026-12-03): **one step, then taste; add another step if there is no difference.** Two steps at once only when the customer describes a big problem (very sour, or the brew drains very fast); with very sour also raise the water 2 °C.
 - Sour or sharp (under-extracted): grind finer. Bitter, astringent or dry (over-extracted): grind coarser.
 - Taste after each change; change one thing at a time if the customer is still unsure.
+- Device settings (Ahmed, 2026-12-03, all stores): no number for any grinder or machine unless it comes from approved data (this file, the playbook, a product's `brew_tip`) for that device and that brew method; otherwise direction only (finer/coarser) with a description. "Grind 5" is approved only for V60 on the Fellow Ode Gen 2.
 - Grinder scales differ. "Grind 5" is the Fellow Ode Gen 2 scale. For any other grinder (Comandante, Kingrinder, Timemore, machine grinders), describe the target ("medium-fine, like table salt") and do not invent a number for that grinder.
 
 ## Discount codes (decided 2026-10-06)
