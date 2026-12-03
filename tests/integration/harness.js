@@ -303,6 +303,26 @@ srv.listen(8443, async () => {
   calls.length = 0;
   r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'هلا' }], sessionId: 'session_mem_guest', firstName: 'سارة' });
   ok('memory: guest gets no memory block (name ignored)', calls[0].system.length === 1);
+  // Orders as orders (2026-12-03): newest first with status and every item;
+  // an open last order blocks reorder suggestions and past-product lookups.
+  db.session_identities.push({ store_id: '676367158', session_id: 'session_mem_pending', customer_id: '601', last_seen: ago(0) });
+  db.orders.push(
+    ...Array.from({ length: 6 }, (_, i) => ({ store_id: '676367158', customer_id: '601', salla_order_id: 'old' + i, event_type: 'order.created', total_amount: 200, created_at: ago(60 + i * 30), raw_payload: { status_slug: 'delivered', order_date: ago(60 + i * 30).slice(0, 19).replace('T', ' '), items: [{ name: 'حبوب قهوة مختصة برازيلية | أكيا 1 كيلو', quantity: 1 }] } })),
+    { store_id: '676367158', customer_id: '601', salla_order_id: 'pods1', event_type: 'order.status.updated', order_status: 'تم التوصيل', total_amount: 180, created_at: ago(32), raw_payload: { status_slug: 'delivered', items: [{ name: 'اليمن حراز | 5 اظرف', quantity: 2 }, { name: 'كولومبيا ديكاف | 5 اظرف', quantity: 1 }] } },
+    { store_id: '676367158', customer_id: '601', salla_order_id: 'new1', event_type: 'order.created', order_status: 'بإنتظار المراجعة', total_amount: 300, created_at: ago(1), raw_payload: { status_slug: 'under_review', items: [{ name: 'كولومبيا تروبيكال | 5 اظرف', quantity: 1 }, { name: 'البرازيل | شوكو لاهوائي 250 جرام', quantity: 1 }] } });
+  calls.length = 0;
+  r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'أبي نفس طلبي السابق' }], sessionId: 'session_mem_pending' });
+  const pend = calls[0].system[1].text;
+  ok('memory: orders listed newest first with status and every item (pods, 250 g)', pend.indexOf('شوكو لاهوائي 250 جرام') > -1 && pend.indexOf('بإنتظار المراجعة') < pend.indexOf('حراز | 5 اظرف') && pend.includes('×2') && pend.includes('أمس'));
+  ok('memory: open last order blocks reorder suggestions', pend.includes('لا تقترح إعادة طلب') && pend.includes('ممنوع تقول "ما أقدر أشوف تفاصيل الطلب"'));
+  ok('memory: no past-product lookup while the last order is open', !calls[0].messages.some(m => Array.isArray(m.content) && m.content.some(c => c.type === 'tool_result' && c.content.includes('أكيا'))));
+  calls.length = 0;
+  r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'هلا' }], sessionId: 'session_regress_fixture', test_orders: [{ salla_order_id: 'x', created_at: ago(1), raw_payload: { status_slug: 'under_review', items: [{ name: 'حراز 250' }] } }] });
+  ok('memory fixtures are ignored outside Preview', calls[0].system.length === 1);
+  process.env.VERCEL_ENV = 'preview'; calls.length = 0;
+  r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'هلا' }], sessionId: 'session_regress_fixture', test_orders: [{ salla_order_id: 'x', created_at: ago(1), raw_payload: { status_slug: 'under_review', items: [{ name: 'حراز 250' }] } }] });
+  ok('memory fixtures work on Preview for regression sessions', calls[0].system[1] && calls[0].system[1].text.includes('حراز 250'));
+  process.env.VERCEL_ENV = '';
   // Backfill: a logged-in customer with no stored orders gets their pre-install
   // orders from Salla once; other customers' orders in the list are ignored.
   db.stores.push({ salla_store_id: '676367158', is_active: true, access_token: 'AT_DRIP' });
