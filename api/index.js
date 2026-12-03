@@ -787,7 +787,7 @@ async function refreshExpiringTokens() {
   const r = await sb('GET', `/stores?select=salla_store_id,salla_app,refresh_token,updated_at` +
     `&is_active=eq.true&refresh_token=not.is.null&expires_at=lt.${encodeURIComponent(horizon)}`);
   if (!r.ok || !Array.isArray(r.data)) return { checked: 0, refreshed: 0, skipped: 0, failed: 1 };
-  let refreshed = 0, failed = 0, skipped = 0;
+  let refreshed = 0, failed = 0, skipped = 0; const failedStores = [];
   for (const store of r.data) {
     if (store.updated_at && Date.now() - new Date(store.updated_at).getTime() < REFRESH_COOLDOWN_MS) { skipped++; continue; }
     const isPrivate = store.salla_app === 'private';
@@ -807,7 +807,7 @@ async function refreshExpiringTokens() {
       console.error('Token refresh network error:', store.salla_store_id, err.message);
     }
     if (!token || !token.access_token) {
-      failed++;
+      failed++; failedStores.push(store.salla_store_id);
       console.error('Token refresh failed:', store.salla_store_id, (token && (token.error || token.message)) || 'no response');
       continue;
     }
@@ -818,9 +818,9 @@ async function refreshExpiringTokens() {
       updated_at: new Date().toISOString()
     });
     if (u.ok) { refreshed++; console.log('Token refreshed:', store.salla_store_id); }
-    else { failed++; console.error('Token save failed after refresh:', store.salla_store_id, u.status); }
+    else { failed++; failedStores.push(store.salla_store_id); console.error('Token save failed after refresh:', store.salla_store_id, u.status); }
   }
-  return { checked: r.data.length, refreshed, skipped, failed };
+  return { checked: r.data.length, refreshed, skipped, failed, failedStores };
 }
 
 // ---------- Catalog sync (Block 1) ----------
@@ -1187,6 +1187,8 @@ function httpsPost(hostname, pathStr, headers, body) {
 
 const anthropic = new Anthropic({ apiKey: process.env.CLAUDE_API_KEY });
 const { createEnricher } = require('../lib/perfume-enrich');
+const { createAlerts } = require('../lib/alerts');
+const alerts = createAlerts((...x) => sb(...x));
 const enricher = createEnricher((...x) => sb(...x), anthropic, process.env.CLAUDE_MODEL || 'claude-sonnet-4-6');
 
 const SYSTEM_PROMPT = `أنت "أحمد" — مستشار قهوة من فريق دريب اون. باريستا حقيقي يفهم القهوة بعمق، وأذكى مساعد بيع. مهمتك الأولى مصلحة الزبون. البيع يجي طبيعياً لما الزبون يحس إنك في صفّه.
@@ -2224,7 +2226,10 @@ module.exports = async (req, res) => {
       const merchant = String(payload.merchant || 'unknown');
       console.log('Salla webhook', eventType, merchant);
       if (eventType === 'app.store.authorize') await handleStoreAuthorize(payload);
-      else if (eventType === 'app.uninstalled') { await handleAppUninstalled(payload); await logSallaEvent(merchant, eventType, payload); }
+      else if (eventType === 'app.uninstalled') {
+        await handleAppUninstalled(payload); await logSallaEvent(merchant, eventType, payload);
+        await alerts.notify(`uninstalled:${merchant}`, `التطبيق انشال من متجر ${merchant} — البوت والويدجت وقفوا فيه. (قاعدة سلة: لا نحذف التطبيق، نتواصل مع سلة.)`, 'critical').catch(() => {});
+      }
       else if (eventType.startsWith('order.')) await logSallaOrder(merchant, eventType, payload);
       else if (eventType.startsWith('product.')) { await handleProductEvent(merchant, eventType, payload); await logSallaEvent(merchant, eventType, payload); }
       else await logSallaEvent(merchant, eventType, payload);
@@ -2253,10 +2258,36 @@ module.exports = async (req, res) => {
     return;
   }
 
+  // Alert checks (lib/alerts.js). Vercel cron sends CRON_SECRET when set.
+  if (urlPath === '/api/cron/alerts' && req.method === 'GET') {
+    if (process.env.CRON_SECRET && req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) return res.status(401).json({ error: 'Unauthorized' });
+    return res.json(await alerts.runChecks());
+  }
+
+  // Preview only (deployment-protected): find the Telegram chat that wrote
+  // to the alerts bot (chat ids are not secret), and send a test alert.
+  if (urlPath === '/api/admin/telegram' && req.method === 'POST') {
+    if (process.env.VERCEL_ENV !== 'preview') return res.status(404).json({ error: 'Not found' });
+    if (!process.env.TELEGRAM_BOT_TOKEN) return res.status(400).json({ error: 'TELEGRAM_BOT_TOKEN not set' });
+    if ((req.body || {}).action === 'test') return res.json({ sent: await alerts.telegram('✅ Guider — تنبيه تجريبي. نظام التنبيهات شغال.') });
+    const r = await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/getUpdates`, { signal: AbortSignal.timeout(8000) }).catch(() => null);
+    const j = r && r.ok ? await r.json() : null;
+    const chats = j && Array.isArray(j.result) ? [...new Map(j.result.map(u => (u.message || u.my_chat_member || {}).chat).filter(Boolean)
+      .map(c => [c.id, { id: c.id, type: c.type, name: c.title || [c.first_name, c.last_name].filter(Boolean).join(' ') }])).values()] : null;
+    return res.json({ ok: !!j, chats });
+  }
+
   if (urlPath === '/api/cron/refresh-tokens' && req.method === 'GET') {
     const result = await refreshExpiringTokens();
     result.sync = await syncAllStores();
     result.enrich = await enrichCoverage(result.sync.map(x => x.storeId));
+    // Daily alert pass: token refresh / sync failures, coverage, spend, and
+    // the same checks /api/cron/alerts runs (every 15 min once on Vercel Pro).
+    try {
+      if (result.failed) await alerts.notify('refresh', `فشل تجديد توكن سلة: ${(result.failedStores || []).join('، ') || 'قراءة جدول المتاجر'}. لو ما انحل خلال أيام ينقطع الربط مع المتجر.`, 'critical');
+      for (const c of result.enrich) if (c.pct != null && c.pct < 95) await alerts.notify(`coverage:${c.storeId}`, `اكتمال بيانات العطور في متجر ${c.storeId}: ${c.pct}% (${c.done}/${c.total}). الإثراء متأخر.`, 'warning');
+      result.alerts = await alerts.runChecks({ spend: true });
+    } catch (err) { console.error('alert checks failed:', err.message); }
     const syncFailed = result.sync.some(x => !x.ok);
     return res.status(result.failed || syncFailed ? 500 : 200).json(result);
   }
@@ -2419,6 +2450,7 @@ module.exports = async (req, res) => {
       return res.json({ reply, cart, login });
     } catch (err) {
       console.error('Chat error:', err);
+      inBackground(alerts.botError(storeId, err).catch(e => console.error('alert failed:', e.message)));
       if (res.headersSent) { res.write(JSON.stringify({ t: 'error' }) + '\n'); return res.end(); }
       return res.status(500).json({ error: err.message });
     }

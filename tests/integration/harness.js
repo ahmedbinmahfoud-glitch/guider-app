@@ -1,7 +1,7 @@
 // Integration harness for api/index.js. Run via tests/integration/run.sh (self-signed cert for the fake Supabase is generated there).
 // Local test harness: fake Supabase (HTTPS), fake Anthropic, fake Salla store-info.
 const https = require('https'); const fs = require('fs'); const Module = require('module');
-const db = { stores: [], conversations: [], orders: [], salla_events: [], session_identities: [], products: [], store_config: [], session_context: [] };
+const db = { stores: [], conversations: [], orders: [], salla_events: [], session_identities: [], products: [], store_config: [], session_context: [], alert_state: [] };
 const log = [];
 function match(row, q) {
   for (const [k, v] of q) {
@@ -116,6 +116,9 @@ function call(handler, method, url, headers, body) {
 srv.listen(8443, async () => {
   process.env.SUPABASE_URL = 'https://localhost:8443'; process.env.SUPABASE_KEY = 'test';
   process.env.SALLA_WEBHOOK_SECRET = 'publicsecret'; process.env.SALLA_PRIVATE_WEBHOOK_SECRET = 'privatesecret';
+  // Alerts: no real Telegram or storefront fetches from tests.
+  const sentAlerts = []; global.__guiderTelegram = text => { sentAlerts.push(text); return true; };
+  global.__guiderFetchPage = async () => null;
   const h = require(process.argv[2]);
   const ok = (name, cond) => { console.log((cond ? 'PASS ' : 'FAIL ') + name); if (!cond) process.exitCode = 1; };
   const DRIP = { origin: 'https://driponcoffeesa.com' }, DEMO = { origin: 'https://demostore.salla.sa' };
@@ -580,6 +583,65 @@ srv.listen(8443, async () => {
     await call(h, 'POST', '/api/salla/webhook', { authorization: 'Bearer privatesecret' }, { event: 'product.updated', merchant: 'S1', data: { id: 2, name: 'روينزوري كيلو', status: 'sale', is_available: true, price: { amount: 99 } } });
     ok('enrich: coffee stores never trigger enrichment', kicks.length === 0);
     global.__guiderKickJob = null; global.fakeClaude = null;
+  }
+
+  // Telegram alerts (lib/alerts.js)
+  {
+    sentAlerts.length = 0;
+    const A = require(require('path').dirname(process.argv[2]) + '/../lib/alerts');
+    const sbFake = (m, p, b, pr) => new Promise(res => {
+      const u = new URL('https://localhost:8443/rest/v1' + p);
+      const r = require('https').request({ hostname: 'localhost', port: 8443, path: u.pathname + u.search, method: m, headers: { 'Content-Type': 'application/json', Prefer: pr || '' } }, rr => {
+        let raw = ''; rr.on('data', c => raw += c); rr.on('end', () => res({ ok: rr.statusCode < 300, status: rr.statusCode, data: raw ? JSON.parse(raw) : null }));
+      });
+      if (b !== undefined) r.write(JSON.stringify(b)); r.end();
+    });
+    const al = A.createAlerts(sbFake);
+    // Credit errors from the chat path alert at once; repeats are grouped.
+    const credit = new Error('400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}');
+    await al.botError('676367158', credit); await al.botError('676367158', credit); await al.botError('676367158', credit);
+    ok('alerts: credit error sends one critical Telegram message, repeats grouped', sentAlerts.length === 1 && /رصيد Anthropic/.test(sentAlerts[0]) &&
+      db.alert_state.find(x => x.key === 'anthropic:credit').suppressed === 2 && db.salla_events.filter(e => e.event_type === 'bot.error').length === 3);
+    const st = db.alert_state.find(x => x.key === 'anthropic:credit'); st.last_sent_at = new Date(Date.now() - 31 * 60000).toISOString();
+    await al.botError('676367158', credit);
+    ok('alerts: after the cooldown the next message says how often it repeated', sentAlerts.length === 2 && sentAlerts[1].includes('تكرر 2 مرة'));
+    // Periodic checks: 3+ errors in the window → one alert per store.
+    sentAlerts.length = 0; db.alert_state = db.alert_state.filter(x => x.key !== '_checks');
+    db.store_config.push({ store_id: '777001', persona: { store_name: 'متجر الإنذار' }, rules: {} });
+    for (let i = 0; i < 3; i++) db.salla_events.push({ store_id: '777001', event_type: 'bot.error', raw_payload: { message: 'boom ' + i }, created_at: new Date().toISOString() });
+    db.salla_events.push({ store_id: '777001', event_type: 'catalog.sync_failed', raw_payload: { reason: 'page 3' }, created_at: new Date().toISOString() });
+    let out = await al.runChecks();
+    ok('alerts: error burst and sync failure each send one message with the store name', sentAlerts.some(t => t.includes('3 خطأ') && t.includes('متجر الإنذار') && t.includes('boom 2')) &&
+      sentAlerts.some(t => t.includes('فشلت مزامنة') && t.includes('page 3')));
+    const n = sentAlerts.length;
+    out = await al.runChecks();
+    ok('alerts: the next run only looks at what happened since the last one', sentAlerts.length === n);
+    // Widget missing: alert on the second miss in a row, resolve when back.
+    sentAlerts.length = 0;
+    db.stores.push({ salla_store_id: '777002', store_domain: 'https://shop.example/ar', is_active: true, salla_app: 'private' });
+    let page = '<html>no widget</html>'; global.__guiderFetchPage = async () => page;
+    await al.runChecks();
+    const firstMiss = sentAlerts.length;
+    await al.runChecks();
+    ok('alerts: missing widget alerts only on the second miss in a row', firstMiss === 0 && sentAlerts.length === 1 && sentAlerts[0].includes('الويدجت مو موجود'));
+    page = '<script src="https://cdn.portal.files.salla.network/snippets/prod/1670010202/1.js"></script>';
+    await al.runChecks();
+    ok('alerts: widget back sends one resolved message', sentAlerts.length === 2 && sentAlerts[1].startsWith('✅'));
+    // Slow replies in the last hour.
+    sentAlerts.length = 0;
+    for (let i = 0; i < 6; i++) db.conversations.push({ store_id: '777003', latency_ms: 20000 + i, created_at: new Date().toISOString() });
+    await al.runChecks();
+    ok('alerts: median latency over 14 s in the last hour alerts', sentAlerts.length === 1 && sentAlerts[0].includes('بطيئة'));
+    db.conversations = db.conversations.filter(c => c.store_id !== '777003'); db.stores = db.stores.filter(x => x.salla_store_id !== '777002');
+    global.__guiderFetchPage = async () => null;
+    // The chat path records errors.
+    const prevClaude = global.fakeClaude; global.fakeClaude = async () => { throw credit; };
+    const before = db.salla_events.filter(e => e.event_type === 'bot.error').length;
+    r = await call(h, 'POST', '/api/index', DRIP, { messages: msg, sessionId: 'session_alert_err' });
+    await new Promise(res => setTimeout(res, 50));
+    ok('alerts: a chat that fails records bot.error for its store', r.status === 500 && db.salla_events.filter(e => e.event_type === 'bot.error').length === before + 1 &&
+      db.salla_events.filter(e => e.event_type === 'bot.error').at(-1).store_id === '676367158');
+    global.fakeClaude = prevClaude;
   }
   global.fakeClaude = null;
   process.env.TOOLS_STORES = ''; global.fakeClaude = null;
