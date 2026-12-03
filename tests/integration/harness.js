@@ -250,6 +250,19 @@ srv.listen(8443, async () => {
   ok('tools: loop is capped and the last round disables tools', calls.length === 5 && calls[4].tool_choice && calls[4].tool_choice.type === 'none' && r.status === 200);
   ok('tools: unavailable shown only when asked', JSON.parse(calls[1].messages.at(-1).content[0].content).results[0].sizes[0].available === false);
   calls.length = 0;
+  global.fakeClaude = async (params) => { calls.push(params); return calls.length === 1
+    ? { usage: {}, stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'v1', name: 'search_products', input: { query: 'فيمتو' } }] }
+    : { usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: 'فيمتو نافد حالياً' }] }; };
+  r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'ابي فيمتو' }], sessionId: 'session_regress_oos' });
+  const oos = JSON.parse(calls[1].messages.at(-1).content[0].content);
+  ok('tools: a name search matching only sold-out products returns them with an out-of-stock note', oos.count === 1 && oos.results[0].sizes[0].available === false && /نافد حالياً/.test(oos.note));
+  calls.length = 0;
+  global.fakeClaude = async (params) => { calls.push(params); return { usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: `العفو! 🙂\nتقدر تطلب [أكيا](${U(10)}) من الزر تحت 👇\n• ٢٥٠ جرام — ٤٢.٥٥ ريال\nCHOICES: [أخذ أكيا]` }] }; };
+  r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'assistant', content: 'أرشّحلك أكيا' }, { role: 'user', content: 'خلصت، شكراً' }], sessionId: 'session_regress_bye' });
+  ok('goodbye: product lines, prices and CHOICES dropped', r.body.reply === 'العفو! 🙂');
+  r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'user', content: 'شكراً، كم سعر أكيا؟' }], sessionId: 'session_regress_bye2' });
+  ok('goodbye: a question after thanks is answered normally', r.body.reply.includes('CHOICES'));
+  calls.length = 0;
   global.fakeClaude = async (params) => { calls.push(params); return { usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: 'تمام' }] }; };
   r = await call(h, 'POST', '/api/index', DRIP, { messages: [{ role: 'assistant', content: 'أرشّحلك كايا' }, { role: 'user', content: 'وأكيا كيف طعمه؟' }], sessionId: 'session_regress_tools4' });
   const auto = calls[0].messages.at(-1).content[0];
