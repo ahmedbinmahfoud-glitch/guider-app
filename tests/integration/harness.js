@@ -643,6 +643,14 @@ srv.listen(8443, async () => {
       db.salla_events.filter(e => e.event_type === 'bot.error').at(-1).store_id === '676367158');
     global.fakeClaude = prevClaude;
   }
+
+  // Kill switch
+  process.env.WIDGET_OFF_STORES = '676367158';
+  r = await call(h, 'GET', '/api/widget-config', DRIP, undefined);
+  const r503 = await call(h, 'POST', '/api/index', DRIP, { messages: msg, sessionId: 'session_kill_1' });
+  process.env.WIDGET_OFF_STORES = '';
+  const back = await call(h, 'GET', '/api/widget-config', DRIP, undefined);
+  ok('kill switch: widget-config says disabled and chat answers 503 for that store only', r.body.disabled === true && r503.status === 503 && back.body.disabled !== true);
   global.fakeClaude = null;
   process.env.TOOLS_STORES = ''; global.fakeClaude = null;
   global.fakeClaude = async () => ({ usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: 'مش متوفر دلوقتي، ليه كده؟ أقرب شي ليه البديل\nCHOICES: [عايز بديل]' }] });
