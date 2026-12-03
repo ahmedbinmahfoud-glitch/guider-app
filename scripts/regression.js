@@ -25,6 +25,16 @@ const { cases } = baselineFile;
 const ORIGIN = baselineFile.origin || 'https://driponcoffeesa.com';
 const selected = cases.filter(c => !ONLY || c.id.includes(ONLY));
 
+// Fixture rows carry days_ago instead of dates, so "yesterday" stays
+// yesterday whenever the set runs. Salla order dates are Riyadh local time.
+function relativeOrder(row) {
+  if (row.days_ago == null) return row;
+  const at = new Date(Date.now() - row.days_ago * 86400000);
+  const riyadh = new Date(at.getTime() + 3 * 3600000).toISOString().slice(0, 19).replace('T', ' ');
+  const { days_ago, ...rest } = row;
+  return { ...rest, created_at: at.toISOString(), raw_payload: { ...(row.raw_payload || {}), order_date: riyadh } };
+}
+
 async function run(c) {
   const started = Date.now();
   try {
@@ -36,7 +46,9 @@ async function run(c) {
       },
       body: JSON.stringify({
         messages: [...c.history, { role: 'user', content: c.user }],
-        sessionId: `session_regress_${c.source}`
+        sessionId: `session_regress_${c.source}`,
+        // Memory cases: the customer's order rows (Preview only on the server).
+        ...(c.test_orders ? { test_orders: c.test_orders.map(relativeOrder), firstName: c.first_name || null } : {})
       })
     });
     const body = await res.json().catch(() => ({}));

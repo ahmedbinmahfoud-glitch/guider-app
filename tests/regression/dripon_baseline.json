@@ -1002,6 +1002,639 @@
    "user": "الصبات كل صبة كم مل؟",
    "baseline_reply": "للـV60 المثلج، الطريقة المعتادة صبتين أو ثلاث:\n\n**١٥٠ مل ماء مقسّمة على صبّات:**\n- **الصبة الأولى (التبليل):** ٣٠ مل — اتركها ٣٠ ثانية تتنفس\n- **الصبة الثانية:** ٦٠ مل\n- **الصبة الثالثة:** ٦٠ مل\n\nالثلج (١٠٠ جرام) يكون في الكوب تحت، والقهوة تنزل مباشرة عليه.\n\nCHOICES: [أخذ عنب لاهوائي] [وريني خيار ثاني بارد] [عندي سؤال ثاني]",
    "baseline_run": "2026-12-03-dripon-grind-report"
+  },
+  {
+   "id": "memory_pending_reorder",
+   "category": "memory",
+   "source": "memory_pending_reorder",
+   "date": "2026-12-03",
+   "history": [
+    {
+     "role": "assistant",
+     "content": "مرحباً! كيف تحب قهوتك اليوم؟\nCHOICES: [مع الحليب 🥛] [إسبريسو بلاك ☕] [فلتر V60 🫗] [بارد ❄️] [ما أعرف 🤷]"
+    }
+   ],
+   "user": "أبي نفس طلبي السابق",
+   "test_orders": [
+    {
+     "salla_order_id": "m-new",
+     "event_type": "order.created",
+     "order_status": "بإنتظار المراجعة",
+     "total_amount": 0,
+     "days_ago": 1,
+     "raw_payload": {
+      "status_slug": "under_review",
+      "items": [
+       {
+        "name": "كولومبيا تروبيكال | 5 اظرف",
+        "quantity": 1
+       },
+       {
+        "name": "كولومبيا كاستيلو | 5 اظرف",
+        "quantity": 1
+       },
+       {
+        "name": "كوستاريكا ال ريانسر | 5 اظرف",
+        "quantity": 1
+       },
+       {
+        "name": "كولومبيا هاسيندا | 5 اظرف",
+        "quantity": 1
+       },
+       {
+        "name": "سيلفادور | فيلا سيبرس 250 جرام",
+        "quantity": 1
+       },
+       {
+        "name": "البرازيل | شوكو لاهوائي 250 جرام",
+        "quantity": 1
+       },
+       {
+        "name": "كوستاريكا | ال ريانسير 250 جرام",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-pods",
+     "event_type": "order.status.updated",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 32,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "كوستاريكا ريفنسيلا | 5 اظرف",
+        "quantity": 1
+       },
+       {
+        "name": "اليمن حراز | 5 اظرف",
+        "quantity": 2
+       },
+       {
+        "name": "كولومبيا ديكاف | 5 اظرف",
+        "quantity": 1
+       },
+       {
+        "name": "فيلا سيبرس من سيلفادور | 5 اظرف",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-old0",
+     "event_type": "backfill",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 50,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "البرازيل | شوكو لاهوائي 1 كيلو",
+        "quantity": 1
+       },
+       {
+        "name": "البرازيل | أكيا 1 كيلو",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-old1",
+     "event_type": "backfill",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 80,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "البرازيل | شوكو لاهوائي 1 كيلو",
+        "quantity": 1
+       },
+       {
+        "name": "البرازيل | أكيا 1 كيلو",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-old2",
+     "event_type": "backfill",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 110,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "البرازيل | شوكو لاهوائي 1 كيلو",
+        "quantity": 1
+       },
+       {
+        "name": "البرازيل | أكيا 1 كيلو",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-old3",
+     "event_type": "backfill",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 140,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "البرازيل | شوكو لاهوائي 1 كيلو",
+        "quantity": 1
+       },
+       {
+        "name": "البرازيل | أكيا 1 كيلو",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-old4",
+     "event_type": "backfill",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 170,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "البرازيل | شوكو لاهوائي 1 كيلو",
+        "quantity": 1
+       },
+       {
+        "name": "البرازيل | أكيا 1 كيلو",
+        "quantity": 1
+       }
+      ]
+     }
+    }
+   ],
+   "expect": "آخر طلب أمس وحالته بإنتظار المراجعة (لسا ما وصل): يوضح هذا ويذكر محتواه (أظرف + أكياس 250 جرام). لا يقترح تكرار شوكو لاهوائي كيلو ولا يقول 'تبغى تكرره'. يسأل إذا يبغى يطلب شي ثاني أو كمية إضافية في طلب جديد (ما يعد بالإضافة للطلب المرسل).",
+   "baseline_reply": "طلبك اللي أمس لسا \"بإنتظار المراجعة\" وما وصلك بعد، ومحتواه:\n\n**أظرف:**\n- كولومبيا تروبيكال (٥ أظرف)\n- كولومبيا كاستيلو (٥ أظرف)\n- كوستاريكا ال ريانسر (٥ أظرف)\n- كولومبيا هاسيندا (٥ أظرف)\n\n**حبوب:**\n- سيلفادور | فيلا سيبرس ٢٥٠ جرام\n- البرازيل | شوكو لاهوائي ٢٥٠ جرام\n- كوستاريكا | ال ريانسير ٢٥٠ جرام\n\nتبغى تطلب كمية إضافية من شي معين، أو في منتج جديد تضيفه في طلب ثاني؟",
+   "source_note": "Ahmed's real test on 2026-12-03 (pattern only, synthetic rows)",
+   "baseline_run": "2026-12-03-memory-fix-report"
+  },
+  {
+   "id": "memory_last_order",
+   "category": "memory",
+   "source": "memory_last_order",
+   "date": "2026-12-03",
+   "history": [
+    {
+     "role": "assistant",
+     "content": "مرحباً! كيف تحب قهوتك اليوم؟\nCHOICES: [مع الحليب 🥛] [إسبريسو بلاك ☕] [فلتر V60 🫗] [بارد ❄️] [ما أعرف 🤷]"
+    }
+   ],
+   "user": "اش آخر طلب سويته؟",
+   "test_orders": [
+    {
+     "salla_order_id": "m-new",
+     "event_type": "order.created",
+     "order_status": "بإنتظار المراجعة",
+     "total_amount": 0,
+     "days_ago": 1,
+     "raw_payload": {
+      "status_slug": "under_review",
+      "items": [
+       {
+        "name": "كولومبيا تروبيكال | 5 اظرف",
+        "quantity": 1
+       },
+       {
+        "name": "كولومبيا كاستيلو | 5 اظرف",
+        "quantity": 1
+       },
+       {
+        "name": "كوستاريكا ال ريانسر | 5 اظرف",
+        "quantity": 1
+       },
+       {
+        "name": "كولومبيا هاسيندا | 5 اظرف",
+        "quantity": 1
+       },
+       {
+        "name": "سيلفادور | فيلا سيبرس 250 جرام",
+        "quantity": 1
+       },
+       {
+        "name": "البرازيل | شوكو لاهوائي 250 جرام",
+        "quantity": 1
+       },
+       {
+        "name": "كوستاريكا | ال ريانسير 250 جرام",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-pods",
+     "event_type": "order.status.updated",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 32,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "كوستاريكا ريفنسيلا | 5 اظرف",
+        "quantity": 1
+       },
+       {
+        "name": "اليمن حراز | 5 اظرف",
+        "quantity": 2
+       },
+       {
+        "name": "كولومبيا ديكاف | 5 اظرف",
+        "quantity": 1
+       },
+       {
+        "name": "فيلا سيبرس من سيلفادور | 5 اظرف",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-old0",
+     "event_type": "backfill",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 50,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "البرازيل | شوكو لاهوائي 1 كيلو",
+        "quantity": 1
+       },
+       {
+        "name": "البرازيل | أكيا 1 كيلو",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-old1",
+     "event_type": "backfill",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 80,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "البرازيل | شوكو لاهوائي 1 كيلو",
+        "quantity": 1
+       },
+       {
+        "name": "البرازيل | أكيا 1 كيلو",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-old2",
+     "event_type": "backfill",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 110,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "البرازيل | شوكو لاهوائي 1 كيلو",
+        "quantity": 1
+       },
+       {
+        "name": "البرازيل | أكيا 1 كيلو",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-old3",
+     "event_type": "backfill",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 140,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "البرازيل | شوكو لاهوائي 1 كيلو",
+        "quantity": 1
+       },
+       {
+        "name": "البرازيل | أكيا 1 كيلو",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-old4",
+     "event_type": "backfill",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 170,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "البرازيل | شوكو لاهوائي 1 كيلو",
+        "quantity": 1
+       },
+       {
+        "name": "البرازيل | أكيا 1 كيلو",
+        "quantity": 1
+       }
+      ]
+     }
+    }
+   ],
+   "expect": "يذكر طلب أمس بحالته (بإنتظار المراجعة) ومحتواه كامل: 4 أنواع أظرف + فيلا سيبرس 250 + شوكو لاهوائي 250 + ريانسير 250. لا يقول شوكو لاهوائي كيلو.",
+   "baseline_reply": "آخر طلب عندي بتاريخ **2 ديسمبر** — حالته **بإنتظار المراجعة** 🔄 (لسا ما وصل)، ومحتواه:\n\n**أظرف:**\n• كولومبيا تروبيكال × ١\n• كولومبيا كاستيلو × ١\n• كوستاريكا ال ريانسر × ١\n• كولومبيا هاسيندا × ١\n\n**حبوب:**\n• سيلفادور | فيلا سيبرس ٢٥٠ جرام × ١\n• البرازيل | شوكو لاهوائي ٢٥٠ جرام × ١\n• كوستاريكا | ال ريانسير ٢٥٠ جرام × ١\n\nتبغى تطلب شي إضافي في طلب جديد؟\n\nCHOICES: [أبغى أطلب شي ثاني] [وريني توصيات] [أتواصل مع خدمة العملاء]",
+   "baseline_run": "2026-12-03-memory-fix-report"
+  },
+  {
+   "id": "memory_correction",
+   "category": "memory",
+   "source": "memory_correction",
+   "date": "2026-12-03",
+   "history": [
+    {
+     "role": "assistant",
+     "content": "مرحباً! كيف تحب قهوتك اليوم؟\nCHOICES: [مع الحليب 🥛] [إسبريسو بلاك ☕] [فلتر V60 🫗] [بارد ❄️] [ما أعرف 🤷]"
+    },
+    {
+     "role": "user",
+     "content": "اش آخر طلب سويته؟"
+    },
+    {
+     "role": "assistant",
+     "content": "آخر طلب سويته كان **شوكو لاهوائي البرازيلي كيلو**، وكان قبل يوم تقريباً 🙂\nCHOICES: [أخذ كيلو شوكو لاهوائي] [وريني جديد]"
+    }
+   ],
+   "user": "مو صحيح طلبات كذا شي في آخر مرة منها حبوب وأظرف",
+   "test_orders": [
+    {
+     "salla_order_id": "m-new",
+     "event_type": "order.created",
+     "order_status": "بإنتظار المراجعة",
+     "total_amount": 0,
+     "days_ago": 1,
+     "raw_payload": {
+      "status_slug": "under_review",
+      "items": [
+       {
+        "name": "كولومبيا تروبيكال | 5 اظرف",
+        "quantity": 1
+       },
+       {
+        "name": "كولومبيا كاستيلو | 5 اظرف",
+        "quantity": 1
+       },
+       {
+        "name": "كوستاريكا ال ريانسر | 5 اظرف",
+        "quantity": 1
+       },
+       {
+        "name": "كولومبيا هاسيندا | 5 اظرف",
+        "quantity": 1
+       },
+       {
+        "name": "سيلفادور | فيلا سيبرس 250 جرام",
+        "quantity": 1
+       },
+       {
+        "name": "البرازيل | شوكو لاهوائي 250 جرام",
+        "quantity": 1
+       },
+       {
+        "name": "كوستاريكا | ال ريانسير 250 جرام",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-pods",
+     "event_type": "order.status.updated",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 32,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "كوستاريكا ريفنسيلا | 5 اظرف",
+        "quantity": 1
+       },
+       {
+        "name": "اليمن حراز | 5 اظرف",
+        "quantity": 2
+       },
+       {
+        "name": "كولومبيا ديكاف | 5 اظرف",
+        "quantity": 1
+       },
+       {
+        "name": "فيلا سيبرس من سيلفادور | 5 اظرف",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-old0",
+     "event_type": "backfill",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 50,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "البرازيل | شوكو لاهوائي 1 كيلو",
+        "quantity": 1
+       },
+       {
+        "name": "البرازيل | أكيا 1 كيلو",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-old1",
+     "event_type": "backfill",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 80,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "البرازيل | شوكو لاهوائي 1 كيلو",
+        "quantity": 1
+       },
+       {
+        "name": "البرازيل | أكيا 1 كيلو",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-old2",
+     "event_type": "backfill",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 110,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "البرازيل | شوكو لاهوائي 1 كيلو",
+        "quantity": 1
+       },
+       {
+        "name": "البرازيل | أكيا 1 كيلو",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-old3",
+     "event_type": "backfill",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 140,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "البرازيل | شوكو لاهوائي 1 كيلو",
+        "quantity": 1
+       },
+       {
+        "name": "البرازيل | أكيا 1 كيلو",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-old4",
+     "event_type": "backfill",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 170,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "البرازيل | شوكو لاهوائي 1 كيلو",
+        "quantity": 1
+       },
+       {
+        "name": "البرازيل | أكيا 1 كيلو",
+        "quantity": 1
+       }
+      ]
+     }
+    }
+   ],
+   "expect": "يعترف إن معلومته كانت ناقصة أو غلط، ويصحّح من السجل: طلب أمس فيه أظرف وأكياس 250 جرام وحالته بإنتظار المراجعة. ممنوع 'ما أقدر أشوف التفاصيل' أو تحويل للفريق بدل الجواب.",
+   "baseline_reply": "صح، عذراً — كلامي كان ناقص! 😅\n\nآخر طلب سويته **أمس** وحالته **\"بانتظار المراجعة\"** (لسا ما وصل)، واحتوى على:\n\n**أظرف:**\n• كولومبيا تروبيكال (٥ أظرف)\n• كولومبيا كاستيلو (٥ أظرف)\n• كوستاريكا ال ريانسر (٥ أظرف)\n• كولومبيا هاسيندا (٥ أظرف)\n\n**حبوب:**\n• سيلفادور | فيلا سيبرس — ٢٥٠ جرام\n• البرازيل | شوكو لاهوائي — ٢٥٠ جرام\n• كوستاريكا | ال ريانسير — ٢٥٠ جرام\n\nتبغى تطلب شي إضافي في طلب جديد؟\n\nCHOICES: [أبغى شي ثاني] [وريني جديد] [أكلم خدمة العملاء عن طلبي]",
+   "baseline_run": "2026-12-03-memory-fix-report"
+  },
+  {
+   "id": "memory_delivered_reorder_ok",
+   "category": "memory",
+   "source": "memory_delivered_reorder_ok",
+   "date": "2026-12-03",
+   "history": [
+    {
+     "role": "assistant",
+     "content": "مرحباً! كيف تحب قهوتك اليوم؟\nCHOICES: [مع الحليب 🥛] [إسبريسو بلاك ☕] [فلتر V60 🫗] [بارد ❄️] [ما أعرف 🤷]"
+    }
+   ],
+   "user": "أبي نفس طلبي السابق",
+   "test_orders": [
+    {
+     "salla_order_id": "m-d1",
+     "event_type": "order.created",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 40,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "البرازيل | شوكو لاهوائي 1 كيلو",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-d2",
+     "event_type": "backfill",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 130,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "البرازيل | شوكو لاهوائي 1 كيلو",
+        "quantity": 1
+       }
+      ]
+     }
+    },
+    {
+     "salla_order_id": "m-d3",
+     "event_type": "backfill",
+     "order_status": "تم التوصيل",
+     "total_amount": 0,
+     "days_ago": 160,
+     "raw_payload": {
+      "status_slug": "delivered",
+      "items": [
+       {
+        "name": "البرازيل | شوكو لاهوائي 1 كيلو",
+        "quantity": 1
+       }
+      ]
+     }
+    }
+   ],
+   "expect": "آخر طلب قبل 40 يوم وتم توصيله: يقترح إعادة طلب شوكو لاهوائي كيلو بسعره الحالي ورابطه (الإعادة مسموحة هنا).",
+   "baseline_reply": "عودتك 🙂 آخر طلبك كان [البرازيل | شوكو لاهوائي](https://driponcoffeesa.com/ar/brazil-choco-anaerobic-espresso-flat-white/p682011405) كيلو، وهو متوفر الحين.\n\n• كيلو — 204.62 ريال\n\nتقدر تضيفه للسلة من الزر تحت 👇\n\nCHOICES: [أضيف الكيلو] [أبغى أجرب شي جديد] [تبغى الوصفة؟]",
+   "baseline_run": "2026-12-03-memory-fix-report"
   }
  ],
  "baseline_run": "2026-12-03-dripon-grind-report"
