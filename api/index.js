@@ -1704,9 +1704,13 @@ function logUsage(u, extra, m) {
   m.out += u.output_tokens || 0;
   m.cache_read += u.cache_read_input_tokens || 0;
   m.cache_write += u.cache_creation_input_tokens || 0;
+  // 1-hour cache writes cost 2x base input (5-minute writes 1.25x).
+  const w1h = (u.cache_creation && u.cache_creation.ephemeral_1h_input_tokens) || 0;
+  m.cache_write_1h = (m.cache_write_1h || 0) + w1h;
   const p = PRICES[m.model];
   if (p) {
-    m.cost_usd = +((m.in * p.in + m.out * p.out + m.cache_read * p.cache_read + m.cache_write * p.cache_write) / 1e6).toFixed(6);
+    m.cost_usd = +((m.in * p.in + m.out * p.out + m.cache_read * p.cache_read +
+      (m.cache_write - m.cache_write_1h) * p.cache_write + m.cache_write_1h * p.in * 2) / 1e6).toFixed(6);
   }
 }
 
@@ -1864,7 +1868,11 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
   ]);
   const canAskLogin = loginCandidate && !loginSeen && !mem;
   const systemPrompt = profile.prompt;
-  const system = [{ type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral' } }];
+  // 1-hour cache (2026-12-03): Drip On's turns are often more than 5 minutes
+  // apart, so 42% of production turns re-wrote the 13K-token prompt (slower
+  // first token, 1.25x write each time). A 1-hour write costs 2x but most
+  // turns then read at 0.1x.
+  const system = [{ type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral', ttl: '1h' } }];
   if (mem) system.push({ type: 'text', text: mem.prompt });
   const arm = cartArm(storeId, sessionId, mem && mem.customerId);
   if (m) m.cart_arm = arm;
