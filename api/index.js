@@ -1966,11 +1966,13 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
   ]);
   const canAskLogin = loginCandidate && !loginSeen && !mem;
   const systemPrompt = profile.prompt;
-  // 1-hour cache (2026-12-03): Drip On's turns are often more than 5 minutes
-  // apart, so 42% of production turns re-wrote the 13K-token prompt (slower
-  // first token, 1.25x write each time). A 1-hour write costs 2x but most
-  // turns then read at 0.1x.
-  const system = [{ type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral', ttl: '1h' } }];
+  // 5-minute cache. The 1-hour TTL (#50, 2026-12-03) was measured on Drip On
+  // production on 2026-12-04 and reverted: the share of turns writing the
+  // cache barely moved (40% -> 35%), median latency -2%, and cost per turn
+  // rose 30% because a 1-hour write costs 2x instead of 1.25x. At Drip On's
+  // traffic most writes follow gaps over an hour, and the rest come from the
+  // two prompt variants (with and without the login tool), not from the TTL.
+  const system = [{ type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral' } }];
   if (mem) system.push({ type: 'text', text: mem.prompt });
   const arm = cartArm(storeId, sessionId, mem && mem.customerId);
   if (m) m.cart_arm = arm;
