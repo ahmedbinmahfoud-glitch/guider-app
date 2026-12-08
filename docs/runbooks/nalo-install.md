@@ -18,8 +18,7 @@ Open to everyone only on Ahmed's decision, after all three hold:
 Then remove `71470216` from the env and redeploy.
 
 ## Saturday 2026-12-05
-1. **Ahmed:** upgrades Vercel to Pro.
-2. **Agent:** confirms the plan via the API, then adds the 15-minute `/api/cron/alerts` cron (PR).
+1. ~~Ahmed upgrades Vercel to Pro~~ — cancelled 2026-12-08 (Ahmed: stay on Hobby until real load). Nothing in the install needs Pro; see `docs/blocks/vercel-hobby-check.md`. Alerts run once a day inside the daily cron.
 3. **Ahmed:** confirms Salla has activated Nalo on the private app. Salla's 2026-10-12 terms require the store link, a commercial register showing the same owner as Drip On, and Nalo's own coupon. Without this the install link will not work for Nalo.
 4. **Agent:** confirms the Telegram alerts work (test message), if the token is set.
 

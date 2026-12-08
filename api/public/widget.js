@@ -20,7 +20,7 @@
   let testMode = false;
   try {
     const q = new URLSearchParams(location.search).get('guider');
-    if (q === 'test') localStorage.setItem('guider_test', '1');
+    if (q === 'test') { localStorage.setItem('guider_test', '1'); localStorage.removeItem('guider_hs'); }
     if (q === 'off') localStorage.removeItem('guider_test');
     testMode = localStorage.getItem('guider_test') === '1';
   } catch (e) {}
@@ -44,6 +44,34 @@
   } catch (e) {
     sessionId = newSessionId();
   }
+
+  // Holdout (server env HOLDOUT): each device keeps a fixed random bucket
+  // 0-99 and a visitor id; the server returns the arm. Control never sees the
+  // widget but is still identified below, so its orders can be compared.
+  // Reported once per day per session, on every page (thank-you included).
+  let holdoutReady = Promise.resolve(null);
+  try {
+    let vid = localStorage.getItem('guider_vid');
+    if (!vid || !/^v_\w{6,40}$/.test(vid)) { vid = 'v_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); localStorage.setItem('guider_vid', vid); }
+    let hb = parseInt(localStorage.getItem('guider_hb'), 10);
+    if (!(hb >= 0 && hb <= 99)) { hb = Math.floor(Math.random() * 100); localStorage.setItem('guider_hb', String(hb)); }
+    const prior = JSON.parse(localStorage.getItem('guider_holdout') || 'null');
+    const dayKey = new Date().toISOString().slice(0, 10) + '_' + sessionId;
+    if (localStorage.getItem('guider_hs') === dayKey) {
+      holdoutReady = Promise.resolve(prior);
+    } else {
+      holdoutReady = fetch(API + '/api/holdout-seen', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+        body: JSON.stringify({ visitorId: vid, sessionId: sessionId, bucket: hb, prior: prior, forced: testMode })
+      }).then(function(r) { return r.ok ? r.json() : null; }).then(function(j) {
+        if (!j) return prior;
+        const arm = j.active ? { test: j.test, arm: j.arm } : null;
+        if (arm) localStorage.setItem('guider_holdout', JSON.stringify(arm)); else localStorage.removeItem('guider_holdout');
+        localStorage.setItem('guider_hs', dayKey);
+        return arm;
+      }).catch(function() { return prior; });
+    }
+  } catch (e) {}
 
   // Visit source for marketing analysis: the first and the latest external
   // touch of this session (UTM tags, ad click id type, referring domain only,
@@ -495,8 +523,12 @@
   // kill switch (disabled) and test mode decide before anything is visible.
   const fabEl = document.getElementById('guider-fab');
   fabEl.style.display = 'none';
-  fetch(API + '/api/widget-config').then(function(r) { return r.ok ? r.json() : null; }).then(function(cfg) {
-    if (cfg && (cfg.disabled === true || (cfg.test_only === true && !testMode))) {
+  Promise.all([
+    fetch(API + '/api/widget-config').then(function(r) { return r.ok ? r.json() : null; }),
+    holdoutReady.catch(function() { return null; })
+  ]).then(function(res) {
+    const cfg = res[0], hold = res[1];
+    if ((hold && hold.arm === 'control') || (cfg && (cfg.disabled === true || (cfg.test_only === true && !testMode)))) {
       ['guider-fab', 'guider-widget'].forEach(function(id) { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
       return;
     }
