@@ -469,6 +469,26 @@ srv.listen(8443, async () => {
     ok('allowed_links: merchant recipe link kept, unknown link removed', r.body.reply.includes('](https://share-h5.xbloom.com/?id=abc)') && !r.body.reply.includes('evil.com'));
     process.env.TOOLS_STORES = prevTools; process.env.EXTRA_ORIGINS = ''; global.fakeClaude = null;
   }
+  {
+    const prevTools = process.env.TOOLS_STORES;
+    process.env.TOOLS_STORES = (prevTools ? prevTools + ',' : '') + 'abstore';
+    process.env.EXTRA_ORIGINS = 'https://ab.test=abstore';
+    db.store_config.push({ store_id: 'abstore', persona: { name: 'أحمد', store_name: 'تجربة' }, rules: { experiment: { id: 'rec1', note: 'ملاحظة_التجربة_B' } } });
+    const seen = [];
+    global.fakeClaude = async (p) => { seen.push(p.system.some(b => b.text === 'ملاحظة_التجربة_B')); return { usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: 'هلا' }] }; };
+    const arms = {};
+    for (let i = 0; i < 12; i++) {
+      await call(h, 'POST', '/api/index', { origin: 'https://ab.test' }, { messages: [{ role: 'user', content: 'هلا' }], sessionId: 'session_ab_test_' + i });
+      const u = db.conversations.at(-1).usage || {};
+      arms[i] = u.ab && u.ab.test === 'rec1' ? u.ab.arm : null;
+    }
+    await call(h, 'POST', '/api/index', { origin: 'https://ab.test' }, { messages: [{ role: 'user', content: 'ثاني' }], sessionId: 'session_ab_test_0' });
+    const again = (db.conversations.at(-1).usage || {}).ab;
+    const vals = Object.values(arms);
+    ok('in-chat A/B: per-session arm logged, stable per session, note only in arm B, both arms used', vals.every(a => a === 'A' || a === 'B') &&
+      vals.includes('A') && vals.includes('B') && again.arm === arms[0] && vals.every((a, i) => seen[i] === (a === 'B')));
+    process.env.TOOLS_STORES = prevTools; process.env.EXTRA_ORIGINS = ''; global.fakeClaude = null;
+  }
   const row = db.conversations.at(-1);
   ok('turn usage + latency stored with the conversation', row.usage && row.usage.mode === 'tools' && row.usage.rounds === 1 && typeof row.latency_ms === 'number' && 'cost_usd' in row.usage && !('started' in row.usage));
   {

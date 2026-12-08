@@ -211,6 +211,12 @@ async function storeProfile(storeId) {
     requestWhatsapp: (rules.contacts || {}).request_whatsapp || null,
     // Merchant-approved external links (e.g. official recipe pages) the bot
     // may share; every other non-catalog link is removed from replies.
+    // In-chat A/B test (2026-12-08): rules.experiment = {id, note, active}.
+    // Half the sessions (hash of id + session) get the note as an extra
+    // system block; nobody loses the bot. Arm logged in usage.ab.
+    experiment: rules.experiment && rules.experiment.active !== false && /^[\w-]{1,20}$/.test(String(rules.experiment.id || '')) &&
+      typeof rules.experiment.note === 'string' && rules.experiment.note.trim() && rules.experiment.note.length <= 4000
+      ? { id: String(rules.experiment.id), note: rules.experiment.note } : null,
     allowedLinks: (Array.isArray(rules.allowed_links) ? rules.allowed_links : []).map(l => l && l.url).filter(u => typeof u === 'string' && /^https:\/\//.test(u)) };
   promptCache.set(storeId, profile);
   return profile;
@@ -233,6 +239,11 @@ function cartArm(storeId, sessionId, customerId) {
   let h = 0;
   for (const ch of String(sessionId)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return h % 2 ? 'cart' : 'control';
+}
+function abArm(testId, sessionId) {
+  let h = 7;
+  for (const ch of `${testId}:${sessionId}`) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return h % 2 ? 'B' : 'A';
 }
 function cartOn(arm) { return arm === 'all' || arm === 'cart' || arm === 'test'; }
 const CART_NOTE = `🛒 زر السلة مفعّل: تحت ردك يظهر زر "أضف للسلة" لكل منتج كتبت رابطه. إتمام الطلب يكون من سلة المتجر.
@@ -1991,6 +2002,11 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
   const arm = cartArm(storeId, sessionId, mem && mem.customerId);
   if (m) m.cart_arm = arm;
   if (cartOn(arm)) system.push({ type: 'text', text: CART_NOTE });
+  if (profile.experiment && sessionId) {
+    const ab = abArm(profile.experiment.id, sessionId);
+    if (m) m.ab = { test: profile.experiment.id, arm: ab };
+    if (ab === 'B') system.push({ type: 'text', text: profile.experiment.note });
+  }
   if (customerWritesEnglish(messages)) system.push({ type: 'text', text: ENGLISH_NOTE });
   if (canAskLogin) system.push({ type: 'text', text: LOGIN_NOTE });
   else if (loginCandidate && loginSeen && !mem) system.push({ type: 'text', text: LOGIN_SEEN_NOTE });
