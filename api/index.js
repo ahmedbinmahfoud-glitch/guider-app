@@ -1035,6 +1035,20 @@ async function enrichCoverage(storeIds) {
 // Test mode: env WIDGET_TEST_ONLY_STORES. The widget shows only to browsers
 // that opened ?guider=test, and chat answers only requests marked test.
 const widgetTestOnly = storeId => (process.env.WIDGET_TEST_ONLY_STORES || '').split(',').map(s => s.trim()).filter(Boolean).includes(String(storeId));
+// Holdout (Drip On, decided by Ahmed 2026-12-08): env HOLDOUT
+// ("store:pct:test,..."), e.g. "676367158:20:h1". The widget keeps a fixed
+// random bucket 0-99 per device; bucket < pct = control (no widget, still
+// identified so orders join), else treatment. A device keeps its first arm
+// for the test; ?guider=test devices are 'forced' (shown, left out of the
+// analysis). One row per visitor+session in holdout_visitors.
+function holdoutFor(storeId) {
+  for (const part of (process.env.HOLDOUT || '').split(',')) {
+    const [s, pct, test] = part.split(':').map(x => (x || '').trim());
+    const n = Number(pct);
+    if (s === String(storeId) && Number.isInteger(n) && n > 0 && n < 100 && /^[\w-]{1,20}$/.test(test || '')) return { pct: n, test };
+  }
+  return null;
+}
 const widgetOff = storeId => (process.env.WIDGET_OFF_STORES || '').split(',').map(s => s.trim()).filter(Boolean).includes(String(storeId));
 
 // product.* webhooks carry the product in `data`.
@@ -2333,6 +2347,28 @@ module.exports = async (req, res) => {
     if (typeof store !== 'string' || !/^[\w-]{1,40}$/.test(store)) return res.status(400).json({ error: 'store required' });
     const out = await enricher.enrichBatch(store, Math.min(Number(limit) || 8, 12), all !== true);
     return res.status(out.ok ? 200 : 500).json(out);
+  }
+
+  if (urlPath === '/api/holdout-seen' && req.method === 'POST') {
+    if (!storeId) return res.status(403).json({ error: 'Forbidden origin' });
+    res.setHeader('Cache-Control', 'no-store');
+    const h = holdoutFor(storeId);
+    if (!h) return res.json({ active: false });
+    const { visitorId, sessionId, bucket, prior, forced } = req.body || {};
+    const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    if (typeof visitorId !== 'string' || !/^v_[\w]{6,40}$/.test(visitorId) ||
+        typeof sessionId !== 'string' || !/^session_[\w]{6,60}$/.test(sessionId) ||
+        !Number.isInteger(bucket) || bucket < 0 || bucket > 99) {
+      return res.status(400).json({ error: 'invalid' });
+    }
+    if (rateLimited(null, ip)) return res.status(429).json({ error: 'rate limited' });
+    const keep = prior && prior.test === h.test && ['control', 'treatment', 'forced'].includes(prior.arm) ? prior.arm : null;
+    const arm = forced === true ? 'forced' : keep || (bucket < h.pct ? 'control' : 'treatment');
+    const r = await sb('POST', '/holdout_visitors?on_conflict=store_id,test,visitor_id,session_id', {
+      store_id: storeId, test: h.test, visitor_id: visitorId, session_id: sessionId, arm
+    }, 'resolution=ignore-duplicates,return=minimal');
+    if (!r.ok) console.error('holdout insert failed:', r.status);
+    return res.json({ active: true, test: h.test, arm });
   }
 
   if (urlPath === '/api/identify' && req.method === 'POST') {

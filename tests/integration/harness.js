@@ -1,7 +1,7 @@
 // Integration harness for api/index.js. Run via tests/integration/run.sh (self-signed cert for the fake Supabase is generated there).
 // Local test harness: fake Supabase (HTTPS), fake Anthropic, fake Salla store-info.
 const https = require('https'); const fs = require('fs'); const Module = require('module');
-const db = { stores: [], conversations: [], orders: [], salla_events: [], session_identities: [], products: [], store_config: [], session_context: [], alert_state: [] };
+const db = { stores: [], conversations: [], orders: [], salla_events: [], session_identities: [], products: [], store_config: [], session_context: [], alert_state: [], holdout_visitors: [] };
 const log = [];
 function match(row, q) {
   for (const [k, v] of q) {
@@ -651,6 +651,24 @@ srv.listen(8443, async () => {
   process.env.WIDGET_OFF_STORES = '';
   const back = await call(h, 'GET', '/api/widget-config', DRIP, undefined);
   ok('kill switch: widget-config says disabled and chat answers 503 for that store only', r.body.disabled === true && r503.status === 503 && back.body.disabled !== true);
+
+  // Holdout
+  {
+    r = await call(h, 'POST', '/api/holdout-seen', DRIP, { visitorId: 'v_abcdef12', sessionId: 'session_h_1abc', bucket: 5 });
+    const off = r.body.active === false && db.holdout_visitors.length === 0;
+    process.env.HOLDOUT = '676367158:20:h1';
+    const c = await call(h, 'POST', '/api/holdout-seen', DRIP, { visitorId: 'v_abcdef12', sessionId: 'session_h_1abc', bucket: 5 });
+    const t = await call(h, 'POST', '/api/holdout-seen', DRIP, { visitorId: 'v_zzzzzz99', sessionId: 'session_h_2abc', bucket: 20 });
+    const kept = await call(h, 'POST', '/api/holdout-seen', DRIP, { visitorId: 'v_abcdef12', sessionId: 'session_h_3abc', bucket: 90, prior: { test: 'h1', arm: 'control' } });
+    const f = await call(h, 'POST', '/api/holdout-seen', DRIP, { visitorId: 'v_tester01', sessionId: 'session_h_4abc', bucket: 1, forced: true });
+    const dup = await call(h, 'POST', '/api/holdout-seen', DRIP, { visitorId: 'v_abcdef12', sessionId: 'session_h_1abc', bucket: 5 });
+    const bad = await call(h, 'POST', '/api/holdout-seen', DRIP, { visitorId: 'x', sessionId: 'session_h_1abc', bucket: 5 });
+    const other = await call(h, 'POST', '/api/holdout-seen', DEMO, { visitorId: 'v_abcdef12', sessionId: 'session_h_1abc', bucket: 5 });
+    process.env.HOLDOUT = '';
+    ok('holdout: off without env; bucket < pct = control; arm kept per test; forced testers; one row per visitor+session', off &&
+      c.body.arm === 'control' && t.body.arm === 'treatment' && kept.body.arm === 'control' && f.body.arm === 'forced' && dup.body.arm === 'control' &&
+      bad.status === 400 && other.body.active === false && db.holdout_visitors.length === 4 && db.holdout_visitors[0].test === 'h1');
+  }
 
   // Test mode (Nalo before opening to everyone)
   process.env.WIDGET_TEST_ONLY_STORES = '676367158';
