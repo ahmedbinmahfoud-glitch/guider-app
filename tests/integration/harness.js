@@ -664,7 +664,10 @@ srv.listen(8443, async () => {
     const dup = await call(h, 'POST', '/api/holdout-seen', DRIP, { visitorId: 'v_abcdef12', sessionId: 'session_h_1abc', bucket: 5 });
     const bad = await call(h, 'POST', '/api/holdout-seen', DRIP, { visitorId: 'x', sessionId: 'session_h_1abc', bucket: 5 });
     const other = await call(h, 'POST', '/api/holdout-seen', DEMO, { visitorId: 'v_abcdef12', sessionId: 'session_h_1abc', bucket: 5 });
+    const cfgOn = await call(h, 'GET', '/api/widget-config', DRIP, undefined);
     process.env.HOLDOUT = '';
+    const cfgOff = await call(h, 'GET', '/api/widget-config', DRIP, undefined);
+    ok('holdout: widget-config names the test only while it runs', cfgOn.body.holdout === 'h1' && !('holdout' in cfgOff.body));
     ok('holdout: off without env; bucket < pct = control; arm kept per test; forced testers; one row per visitor+session', off &&
       c.body.arm === 'control' && t.body.arm === 'treatment' && kept.body.arm === 'control' && f.body.arm === 'forced' && dup.body.arm === 'control' &&
       bad.status === 400 && other.body.active === false && db.holdout_visitors.length === 4 && db.holdout_visitors[0].test === 'h1');

@@ -528,7 +528,9 @@
     holdoutReady.catch(function() { return null; })
   ]).then(function(res) {
     const cfg = res[0], hold = res[1];
-    if ((hold && hold.arm === 'control') || (cfg && (cfg.disabled === true || (cfg.test_only === true && !testMode)))) {
+    // Control only while the config still names the same test, so stopping
+    // the holdout (env removed) shows the widget again within minutes.
+    if ((hold && hold.arm === 'control' && cfg && cfg.holdout === hold.test) || (cfg && (cfg.disabled === true || (cfg.test_only === true && !testMode)))) {
       ['guider-fab', 'guider-widget'].forEach(function(id) { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
       return;
     }
