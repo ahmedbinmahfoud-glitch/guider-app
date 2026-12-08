@@ -2326,7 +2326,8 @@ module.exports = async (req, res) => {
     const profile = await storeProfile(storeId);
     res.setHeader('Cache-Control', 'public, max-age=300');
     res.setHeader('Vary', 'Origin');
-    return res.json({ ...(profile.widget || {}), ...(widgetTestOnly(storeId) ? { test_only: true } : {}) });
+    const hold = holdoutFor(storeId);
+    return res.json({ ...(profile.widget || {}), ...(widgetTestOnly(storeId) ? { test_only: true } : {}), ...(hold ? { holdout: hold.test } : {}) });
   }
 
   // Catalog enrichment (perfume metadata from product descriptions). Preview
