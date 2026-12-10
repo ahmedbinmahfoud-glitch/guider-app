@@ -221,17 +221,17 @@ srv.listen(8443, async () => {
   // next page to a signed /api/internal/sync run, which chains to the end.
   {
     const realNow = Date.now; let offset = 0; Date.now = () => realNow() + offset;
-    const jobs = []; global.__guiderKick = job => { jobs.push(job); return true; };
+    const jobs = []; let kickFails = 1; global.__guiderKick = job => { if (kickFails-- > 0) return false; jobs.push(job); return true; };
     const prevFake = global.fakeProducts;
     db.products.push({ store_id: '4242', salla_product_id: '999', name: 'gone', synced_at: '2020-01-01T00:00:00Z', removed_at: null });
     global.fakeProducts = (path) => {
       const page = Number(new URL('http://x' + path).searchParams.get('page'));
       offset += 9000; // every Salla page "takes" 9 s
-      return { data: [{ id: 4242000 + page, name: 'عطر ' + page, status: 'sale', is_available: true, price: { amount: page } }], pagination: { totalPages: 5 } };
+      return { data: [{ id: 4242000 + page, name: 'عطر ' + page, status: 'sale', is_available: true, price: { amount: page } }], pagination: { totalPages: 5, total: 5 } };
     };
     r = await call(h, 'POST', '/api/salla/webhook', { authorization: 'Bearer privatesecret' }, { event: 'app.store.authorize', merchant: 4242, data: { access_token: 'AT42', refresh_token: 'RT', expires: 1800000000 } });
     const got = () => db.products.filter(p => p.store_id === '4242' && p.salla_product_id !== '999').length;
-    ok('big sync: webhook answers after a short inline chunk and hands off', r.status === 200 && got() === 1 && jobs.length === 1 && jobs[0].page === 2);
+    ok('big sync: webhook answers after a short inline chunk and hands off (a failed hand-off is retried)', r.status === 200 && got() === 1 && jobs.length === 1 && jobs[0].page === 2);
     const forged = { ...jobs[0], page: 3 };
     r = await call(h, 'POST', '/api/internal/sync', {}, forged);
     ok('big sync: tampered hand-off rejected', r.status === 401);
@@ -242,7 +242,7 @@ srv.listen(8443, async () => {
     await new Promise(res => setTimeout(res, 50));
     const gone = db.products.find(p => p.store_id === '4242' && p.salla_product_id === '999');
     ok('big sync: all pages stored, removed products marked only at the end, result logged', got() === 5 && gone.removed_at &&
-      db.salla_events.some(e => e.store_id === '4242' && e.event_type === 'catalog.sync_done' && e.raw_payload.count === 5));
+      db.salla_events.some(e => e.store_id === '4242' && e.event_type === 'catalog.sync_done' && e.raw_payload.count === 5 && e.raw_payload.salla_total === 5));
     Date.now = realNow; global.__guiderKick = null; global.fakeProducts = prevFake;
   }
   ok('sync: missing product marked removed, not deleted', p77 && p77.removed_at);
