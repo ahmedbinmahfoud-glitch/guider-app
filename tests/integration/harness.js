@@ -693,6 +693,37 @@ srv.listen(8443, async () => {
       bad.status === 400 && other.body.active === false && db.holdout_visitors.length === 4 && db.holdout_visitors[0].test === 'h1');
   }
 
+  // Chat holdout (unit = shopper who sends a message)
+  {
+    process.env.CHAT_HOLDOUT = '676367158:50:c1';
+    const arms = {};
+    for (let i = 0; i < 40 && !(arms.control && arms.treatment); i++) {
+      calls.length = 0;
+      const sid = 'session_chh_' + i + 'abc';
+      const res = await call(h, 'POST', '/api/index', DRIP, { messages: msg, sessionId: sid });
+      const u = db.conversations.at(-1).usage;
+      const a = u.chat_holdout && u.chat_holdout.arm;
+      if (a && !arms[a]) arms[a] = { sid, reply: res.body.reply || '', claude: calls.length, mode: u.mode, cart: res.body.cart };
+    }
+    calls.length = 0;
+    const again = await call(h, 'POST', '/api/index', DRIP, { messages: msg, sessionId: arms.control.sid });
+    const sameArm = db.conversations.at(-1).usage.chat_holdout.arm === 'control' && db.conversations.at(-1).usage.mode === 'holdout';
+    const tester = await call(h, 'POST', '/api/index', DRIP, { messages: msg, sessionId: arms.control.sid, test: true });
+    const forced = db.conversations.at(-1).usage.chat_holdout.arm === 'forced' && !!tester.body.reply;
+    const nRows = db.conversations.length;
+    await call(h, 'POST', '/api/index', DRIP, { messages: msg, sessionId: 'session_regress_chh1' });
+    const regressSkipped = db.conversations.length === nRows;
+    const other = await call(h, 'POST', '/api/index', DEMO, { messages: msg, sessionId: arms.control.sid });
+    const otherStore = !(db.conversations.at(-1).usage || {}).chat_holdout && !!other.body.reply;
+    process.env.CHAT_HOLDOUT = '';
+    await call(h, 'POST', '/api/index', DRIP, { messages: msg, sessionId: arms.control.sid });
+    const offAgain = !db.conversations.at(-1).usage.chat_holdout;
+    ok('chat holdout: control gets the fixed reply without Claude, treatment gets the bot, arm stable per session', arms.control && arms.treatment &&
+      arms.control.mode === 'holdout' && arms.control.reply.includes('مو متاح') && arms.control.cart === false &&
+      arms.treatment.mode !== 'holdout' && !!arms.treatment.reply && sameArm);
+    ok('chat holdout: testers forced, regression not logged, other stores and env off untouched', forced && regressSkipped && otherStore && offAgain);
+  }
+
   // Test mode (Nalo before opening to everyone)
   process.env.WIDGET_TEST_ONLY_STORES = '676367158';
   r = await call(h, 'GET', '/api/widget-config', DRIP, undefined);
