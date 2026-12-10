@@ -900,10 +900,15 @@ async function storeToken(storeId) {
 // Pages through /products (max 60 per page). Products not seen in a complete
 // run are marked removed, never deleted.
 // Big catalogs (Nalo: ~2,300 products, ~40 pages) don't fit in one function
-// run (maxDuration 30 s), so a run stops after `budgetMs` and hands the next
+// run, so a run stops after `budgetMs` and hands the next
 // page to a fresh invocation of /api/internal/sync (signed, see kickSync);
 // that one does the same until the last page, then marks removed products.
 // Small stores (Drip On: 4 pages) still finish inline, as before.
+// Salla answers a 60-product page in 5-8 s (Nalo, 2026-12-10), so the worst
+// run is budget 20 s + one page 8 s + hand-off retries (3 x 6 s + 4.5 s)
+// ≈ 51 s: maxDuration is 60 s (Hobby with fluid compute allows up to 300 s).
+// At 30 s a run that started its last page late was killed before it could
+// hand off or log, which stopped Nalo's first sync at page 18.
 const SYNC_CHUNK_MS = 20000;
 async function syncStoreProducts(storeId, opts = {}) {
   const token = await storeToken(storeId);
@@ -989,7 +994,7 @@ async function postSelf(path, signed) {
     headers['x-vercel-protection-bypass'] = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
   }
   try {
-    const r = await fetch(base + path, { method: 'POST', headers, body: JSON.stringify(signed), signal: AbortSignal.timeout(8000) });
+    const r = await fetch(base + path, { method: 'POST', headers, body: JSON.stringify(signed), signal: AbortSignal.timeout(6000) });
     if (r.status !== 202) { console.error('hand-off refused:', path, r.status); lastHandoffError = 'status ' + r.status; }
     return r.status === 202;
   } catch (err) {
