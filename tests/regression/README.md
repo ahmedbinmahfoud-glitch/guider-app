@@ -14,6 +14,6 @@ Automatic checks (every case answered, product links live, every quoted price eq
 
     node scripts/regression-check.js tests/regression/reports/<run>.json --store=676367158
 
-After Ahmed approves a run: `node scripts/regression-promote.js <run>.json [--except=<id>,...]` makes it the new baseline. Reviewed runs (report + review notes) are copied to `tests/regression/reviews/` so they stay in the repo; `reports/` is git-ignored. Other stores: `--set=nalo` reads `nalo_baseline.json` (30 synthetic cases with `expect` criteria, run on Preview until Nalo is installed).
+After Ahmed approves a run: `node scripts/regression-promote.js <run>.json [--except=<id>,...]` makes it the new baseline. Reviewed runs (report + review notes) are copied to `tests/regression/reviews/` so they stay in the repo; `reports/` is git-ignored. Other stores: `--set=nalo` reads `nalo_baseline.json` (20 cases on the live Nalo catalog, store 71470216, 2026-12-10; the October staging set is in `archive/`). A set may list `forbidden` phrases; `regression-check.js` fails any reply that contains one, and any link to a hidden product.
 
 Replays use `session_regress_*` ids, which the server never logs. Reports land in `tests/regression/reports/` (side-by-side Markdown + JSON). Judging is manual for now; Ahmed's ratings of the baseline set the bar.

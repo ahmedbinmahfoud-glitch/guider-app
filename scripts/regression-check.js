@@ -7,6 +7,8 @@
 //   3. every quoted price ("<number> ريال" / "SAR <number>") equals the current
 //      price of a product in the catalog (no invented or stale prices)
 //   4. the dialect filter has nothing left to fix (enforceSaudi finds no change)
+//   5. no phrase from the set's `forbidden` list (owner decisions, e.g. Nalo:
+//      no "١٠٠٪" or "حصري"), and no link to a hidden product
 //
 //   node scripts/regression-check.js <report.json> --store=<store_id> [--catalog=<file.json>]
 //     [--max-ms=8000 --categories=similar,by_name]   (5. latency budget per case)
@@ -32,7 +34,7 @@ const toLatin = s => s.replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.in
 
 async function loadCatalog() {
   if (opt('catalog')) return JSON.parse(fs.readFileSync(opt('catalog'), 'utf8'));
-  const query = `select salla_product_id, name, price, is_available from products where store_id = '${STORE.replace(/'/g, "''")}' and removed_at is null`;
+  const query = `select salla_product_id, name, price, is_available, status from products where store_id = '${STORE.replace(/'/g, "''")}' and removed_at is null`;
   // curl, not fetch: Node's fetch ignores HTTPS_PROXY, and the proxy is what
   // authenticates api.supabase.com in the agent's session.
   const out = require('child_process').execFileSync('curl', ['-sf', '-X', 'POST',
@@ -76,6 +78,7 @@ function productIds(text) {
       const p = byId.get(id);
       if (!p) issues.push(`link p${id} is not a live product`);
       else if (p.is_available === false) issues.push(`link p${id} (${p.name}) is out of stock`);
+      else if (p.status && p.status !== 'sale') issues.push(`link p${id} (${p.name}) is ${p.status}`);
     }
     for (const v of prices(reply)) {
       if (!priceSet.some(x => Math.abs(x - v) < 0.011)) issues.push(`price ${v} ريال matches no catalog price`);
@@ -83,6 +86,7 @@ function productIds(text) {
     const maxMs = Number(opt('max-ms')) || 0;
     const cats = opt('categories').split(',').filter(Boolean);
     if (maxMs && (!cats.length || cats.includes(r.category)) && r.ms > maxMs) issues.push(`slow: ${r.ms} ms > ${maxMs} ms`);
+    for (const f of report.forbidden || []) if (reply.includes(f)) issues.push(`forbidden phrase: ${f}`);
     const dialect = enforceSaudi(reply);
     if (dialect.changes.length) issues.push(`dialect: ${dialect.changes.map(c => `${c.wrong}→${c.right}`).join(', ')}`);
     if (issues.length) failures++;
