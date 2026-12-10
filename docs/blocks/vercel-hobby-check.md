@@ -4,8 +4,9 @@ Ahmed's decision: stay on Hobby until there is real load. Checked against the co
 
 | Part | Depends on Pro? | Detail |
 |---|---|---|
-| Function duration | No | `api/index.js` maxDuration 60 s (raised from 30 s on 2026-12-10: Salla takes 5–8 s per 60-product page, and a 30 s run was killed mid hand-off on Nalo's first sync). Hobby with fluid compute allows up to 300 s; the project default is 300 s. |
-| Catalog sync (install + daily + webhooks) | No | Install: 8 s inline, then signed `/api/internal/sync` self-calls of 20 s each (`waitUntil`), no cron involved. Live changes come through `product.*` webhooks. The daily full sync runs in the existing daily cron. |
+| Function duration | No | `api/index.js` maxDuration 300 s (2026-12-10; Hobby with fluid compute allows 300 s, the project default). Was 30 s, then 60 s. |
+| Catalog sync (install + daily + webhooks) | No, but shaped by Vercel's loop limit | Vercel answers 508 after ~6 chained self-calls (seen on Nalo, 3,340 products, 2026-12-10), so runs last 200 s (≈ 30 pages each; Nalo = 2 hops). |
+| (old note) Catalog sync | No | Install: 8 s inline, then signed `/api/internal/sync` self-calls of 20 s each (`waitUntil`), no cron involved. Live changes come through `product.*` webhooks. The daily full sync runs in the existing daily cron. |
 | Enrichment (≈ 2,300 Nalo products) | No | Chained signed `/api/internal/enrich` runs (20 s chunks), started by the sync. The pace is set by our own cap (500/day ⇒ ≈ 5 days), not by the plan. A stalled chain is restarted by the daily cron: worst case one lost day, never lost work. |
 | Token refresh | No | Daily cron; refresh window 5 days. Hobby runs it at some point within the scheduled hour, which is enough. |
 | Alerts | **Partly** | Immediate alerts (Anthropic credit, uninstall, every `bot.error` stored) do not need a cron. Periodic checks (≥3 errors, widget missing, latency, sync/enrich failures) run once a day in the daily cron, not every 15 min (Hobby allows daily crons only). Effect: a silent outage can go unnoticed up to ~24 h. |

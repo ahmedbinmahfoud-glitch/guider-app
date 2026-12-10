@@ -226,7 +226,7 @@ srv.listen(8443, async () => {
     db.products.push({ store_id: '4242', salla_product_id: '999', name: 'gone', synced_at: '2020-01-01T00:00:00Z', removed_at: null });
     global.fakeProducts = (path) => {
       const page = Number(new URL('http://x' + path).searchParams.get('page'));
-      offset += 9000; // every Salla page "takes" 9 s
+      offset += 90000; // every Salla page "takes" 90 s (budgets: 8 s inline, 200 s chained)
       return { data: [{ id: 4242000 + page, name: 'عطر ' + page, status: 'sale', is_available: true, price: { amount: page } }], pagination: { totalPages: 5, total: 5 } };
     };
     r = await call(h, 'POST', '/api/salla/webhook', { authorization: 'Bearer privatesecret' }, { event: 'app.store.authorize', merchant: 4242, data: { access_token: 'AT42', refresh_token: 'RT', expires: 1800000000 } });
