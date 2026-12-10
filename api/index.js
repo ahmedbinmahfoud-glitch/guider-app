@@ -1037,7 +1037,7 @@ async function syncAllStores() {
   const out = [];
   // Each store gets a share of the cron run; a big catalog continues in
   // chained runs (see syncStoreProducts).
-  for (const s of r.data) out.push(await syncStoreProducts(s.salla_store_id, { budgetMs: 8000 }));
+  for (const s of r.data) out.push(await syncStoreProducts(s.salla_store_id, { budgetMs: 3000 })); // short inline share, the rest chained (the cron reached 57 of 60 s on 2026-12-10 with 8 s)
   return out;
 }
 
