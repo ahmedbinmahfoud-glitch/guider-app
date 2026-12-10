@@ -209,6 +209,7 @@ async function storeProfile(storeId) {
   const profile = { at: Date.now(), prompt: buildPromptV8(r.data[0]), vertical: rules.vertical || 'coffee',
     widget: persona.widget && typeof persona.widget === 'object' ? persona.widget : null,
     requestWhatsapp: (rules.contacts || {}).request_whatsapp || null,
+    supportWhatsapp: (rules.contacts || {}).support_whatsapp || null,
     // Merchant-approved external links (e.g. official recipe pages) the bot
     // may share; every other non-catalog link is removed from replies.
     // In-chat A/B test (2026-12-08): rules.experiment = {id, note, active}.
@@ -1059,6 +1060,32 @@ function holdoutFor(storeId) {
     if (s === String(storeId) && Number.isInteger(n) && n > 0 && n < 100 && /^[\w-]{1,20}$/.test(test || '')) return { pct: n, test };
   }
   return null;
+}
+// Chat holdout (Drip On, Ahmed 2026-12-10): env CHAT_HOLDOUT
+// ("store:pct:test,..."), e.g. "676367158:20:c1". Unit = a shopper who sends
+// a chat message (the visitor-level holdout of 2026-12-08 needed ~20 months).
+// The arm is a hash of test + session (a session lasts 30 days per device);
+// hash % 100 < pct = control: a fixed reply pointing to the store's WhatsApp,
+// no Claude call. Arm in usage.chat_holdout; readout chat_holdout_report().
+// Testers (test: true) and regression sessions are never held out.
+function chatHoldoutFor(storeId) {
+  for (const part of (process.env.CHAT_HOLDOUT || '').split(',')) {
+    const [s, pct, test] = part.split(':').map(x => (x || '').trim());
+    const n = Number(pct);
+    if (s === String(storeId) && Number.isInteger(n) && n > 0 && n < 100 && /^[\w-]{1,20}$/.test(test || '')) return { pct: n, test };
+  }
+  return null;
+}
+function chatHoldoutArm(h, sessionId) {
+  let x = 7;
+  for (const ch of `${h.test}:${sessionId}`) x = (x * 31 + ch.charCodeAt(0)) >>> 0;
+  return x % 100 < h.pct ? 'control' : 'treatment';
+}
+function holdoutReply(profile) {
+  const wa = profile && profile.supportWhatsapp;
+  return wa && /^https:\/\/wa\.me\/\d{6,15}$/.test(wa)
+    ? `هلا 👋 المساعد الذكي مو متاح لك هالفترة. فريق المتجر يخدمك على الواتساب: [تواصل معنا](${wa})`
+    : 'هلا 👋 المساعد الذكي مو متاح لك هالفترة. تقدر تتواصل مع فريق المتجر من صفحة تواصل معنا.';
 }
 const widgetOff = storeId => (process.env.WIDGET_OFF_STORES || '').split(',').map(s => s.trim()).filter(Boolean).includes(String(storeId));
 
@@ -2469,6 +2496,18 @@ module.exports = async (req, res) => {
       }
 
       const contextSaved = saveVisitContext(storeId, sessionId, ctx, req.headers || {}).catch(() => {});
+      const ch = chatHoldoutFor(storeId);
+      const regress = String(sessionId || '').startsWith('session_regress_');
+      const chArm = ch && typeof sessionId === 'string' && /^session_[\w]{6,60}$/.test(sessionId) && !regress
+        ? (req.body.test === true ? 'forced' : chatHoldoutArm(ch, sessionId)) : null;
+      if (chArm === 'control') {
+        const t0 = Date.now();
+        const reply = holdoutReply(await storeProfile(storeId));
+        await logConversation(storeId, sessionId, [...messages, { role: 'assistant', content: reply }], null, false, null,
+          { mode: 'holdout', chat_holdout: { test: ch.test, arm: 'control' } }, Date.now() - t0);
+        await contextSaved;
+        return res.json({ reply, cart: false, login: null });
+      }
       const tools = toolsEnabled(storeId);
       const metrics = newMetrics(tools ? 'tools' : 'prompt');
       // Streaming (tool mode): newline-delimited JSON events — {t:'line'}
@@ -2498,6 +2537,7 @@ module.exports = async (req, res) => {
       const { recommendation, reached } = detectRecommendation(updatedMessages);
       const dropOff = detectDropOffStep(updatedMessages);
       const { started, ...usage } = metrics;
+      if (chArm) usage.chat_holdout = { test: ch.test, arm: chArm };
       usage.dialect_fixes = dialectFixes.reduce((n, c) => n + c.count, 0);
       const latencyMs = Date.now() - started;
       console.log('TURN', JSON.stringify({ storeId, latency_ms: latencyMs, ...usage }));
