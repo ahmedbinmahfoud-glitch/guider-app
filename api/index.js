@@ -917,7 +917,7 @@ async function syncStoreProducts(storeId, opts = {}) {
   while (page <= totalPages && page <= 300) {
     if (page > firstPage && Date.now() - t0 > budgetMs) {
       const kicked = await kickSync({ store: storeId, page, started, count, totalPages, perPage, attempt: 0 });
-      if (!kicked) await logSyncResult(storeId, { ok: false, count, reason: 'handoff failed at page ' + page });
+      if (!kicked) await logSyncResult(storeId, { ok: false, count, salla_total: opts.sallaTotal || null, reason: 'handoff failed at page ' + page, error: lastHandoffError });
       return { storeId, ok: kicked, partial: true, nextPage: page, count };
     }
     const res = await httpsGet('api.salla.dev', `/admin/v2/products?page=${page}&per_page=${perPage}`, {
@@ -930,12 +930,13 @@ async function syncStoreProducts(storeId, opts = {}) {
     if (!await upsertProducts(res.data.map(p => mapProduct(storeId, p)))) return { storeId, ok: false, count, failedPage: page, started, totalPages, perPage, reason: 'upsert' };
     count += res.data.length;
     totalPages = (res.pagination && res.pagination.totalPages) || 1;
+    if (res.pagination && Number.isInteger(res.pagination.total)) opts.sallaTotal = res.pagination.total;
     page++;
   }
   await sb('PATCH', `/products?store_id=eq.${encodeURIComponent(storeId)}&synced_at=lt.${encodeURIComponent(started)}&removed_at=is.null`,
     { removed_at: new Date().toISOString() });
   console.log('Product sync done:', storeId, count);
-  if (opts.chained) await logSyncResult(storeId, { ok: true, count, pages: totalPages });
+  if (opts.chained) await logSyncResult(storeId, { ok: true, count, pages: totalPages, salla_total: opts.sallaTotal || null });
   await maybeEnrich(storeId);
   return { storeId, ok: true, count };
 }
@@ -960,11 +961,18 @@ function selfBaseUrl() {
   if (process.env.VERCEL_ENV === 'production' && process.env.VERCEL_PROJECT_PRODUCTION_URL) return 'https://' + process.env.VERCEL_PROJECT_PRODUCTION_URL;
   return process.env.VERCEL_URL ? 'https://' + process.env.VERCEL_URL : null;
 }
+// A hand-off is retried (Nalo's first sync, 2026-12-10, stopped at page 18
+// on a single failed self-call); the last failure is kept for the event log.
+let lastHandoffError = null;
 async function kickSync(job) {
-  const signed = { ...job, ts: Date.now() };
-  signed.sig = syncSignature(signed);
-  if (global.__guiderKick) return global.__guiderKick(signed); // integration tests
-  return postSelf('/api/internal/sync', signed);
+  for (let i = 0; i < 3; i++) {
+    if (i) await new Promise(r => setTimeout(r, i * 1500));
+    const signed = { ...job, ts: Date.now() };
+    signed.sig = syncSignature(signed);
+    const ok = global.__guiderKick ? await global.__guiderKick(signed) : await postSelf('/api/internal/sync', signed); // tests: __guiderKick
+    if (ok) return true;
+  }
+  return false;
 }
 async function kickJob(path, job) {
   const signed = { ...job, ts: Date.now() };
@@ -982,10 +990,11 @@ async function postSelf(path, signed) {
   }
   try {
     const r = await fetch(base + path, { method: 'POST', headers, body: JSON.stringify(signed), signal: AbortSignal.timeout(8000) });
-    if (r.status !== 202) console.error('hand-off refused:', path, r.status);
+    if (r.status !== 202) { console.error('hand-off refused:', path, r.status); lastHandoffError = 'status ' + r.status; }
     return r.status === 202;
   } catch (err) {
     console.error('hand-off failed:', path, err.message);
+    lastHandoffError = String(err.message || err).slice(0, 80);
     return false;
   }
 }
