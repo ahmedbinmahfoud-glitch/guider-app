@@ -4,7 +4,7 @@ Ahmed's decision: stay on Hobby until there is real load. Checked against the co
 
 | Part | Depends on Pro? | Detail |
 |---|---|---|
-| Function duration | No | `api/index.js` maxDuration 30 s; Hobby with fluid compute allows up to 300 s. |
+| Function duration | No | `api/index.js` maxDuration 60 s (raised from 30 s on 2026-12-10: Salla takes 5–8 s per 60-product page, and a 30 s run was killed mid hand-off on Nalo's first sync). Hobby with fluid compute allows up to 300 s; the project default is 300 s. |
 | Catalog sync (install + daily + webhooks) | No | Install: 8 s inline, then signed `/api/internal/sync` self-calls of 20 s each (`waitUntil`), no cron involved. Live changes come through `product.*` webhooks. The daily full sync runs in the existing daily cron. |
 | Enrichment (≈ 2,300 Nalo products) | No | Chained signed `/api/internal/enrich` runs (20 s chunks), started by the sync. The pace is set by our own cap (500/day ⇒ ≈ 5 days), not by the plan. A stalled chain is restarted by the daily cron: worst case one lost day, never lost work. |
 | Token refresh | No | Daily cron; refresh window 5 days. Hobby runs it at some point within the scheduled hour, which is enough. |
