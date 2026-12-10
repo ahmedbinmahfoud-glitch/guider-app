@@ -68,7 +68,7 @@ async function run(c) {
   const stamp = `${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 23)}-${SET}-${Math.random().toString(36).slice(2, 6)}`;
   const outDir = path.join(dir, 'reports');
   fs.mkdirSync(outDir, { recursive: true });
-  fs.writeFileSync(path.join(outDir, `${stamp}.json`), JSON.stringify({ base: BASE, results }, null, 1));
+  fs.writeFileSync(path.join(outDir, `${stamp}.json`), JSON.stringify({ base: BASE, set: SET, forbidden: baselineFile.forbidden || [], results }, null, 1));
   const md = [`# Regression run ${stamp}`, `Target: ${BASE}`, `Set: ${SET} (${ORIGIN})`, ''];
   for (const r of results) {
     md.push(`## ${r.id} (${r.category}) — HTTP ${r.status}, ${r.ms} ms`, '',
