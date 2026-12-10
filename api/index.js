@@ -904,12 +904,13 @@ async function storeToken(storeId) {
 // page to a fresh invocation of /api/internal/sync (signed, see kickSync);
 // that one does the same until the last page, then marks removed products.
 // Small stores (Drip On: 4 pages) still finish inline, as before.
-// Salla answers a 60-product page in 5-8 s (Nalo, 2026-12-10), so the worst
-// run is budget 20 s + one page 8 s + hand-off retries (3 x 6 s + 4.5 s)
-// ≈ 51 s: maxDuration is 60 s (Hobby with fluid compute allows up to 300 s).
-// At 30 s a run that started its last page late was killed before it could
-// hand off or log, which stopped Nalo's first sync at page 18.
-const SYNC_CHUNK_MS = 20000;
+// Salla answers a 60-product page in 5-8 s (Nalo, 2026-12-10: 3,340
+// products, 56 pages). Vercel stops a chain of self-calls after ~6 hops with
+// 508 (loop detection), so each run works long and the chain stays short:
+// 200 s per run ≈ 30 pages, maxDuration 300 s (Hobby with fluid compute
+// allows 300 s). Before, 20-s runs needed ~20 hops and Nalo stopped at
+// page 18-20 twice.
+const SYNC_CHUNK_MS = 200000;
 async function syncStoreProducts(storeId, opts = {}) {
   const token = await storeToken(storeId);
   if (!token) return { storeId, ok: false, reason: 'no token' };
@@ -1120,10 +1121,10 @@ async function handleProductEvent(storeId, eventType, payload) {
 // (products_enrich_queue: new or changed products) to a signed
 // /api/internal/enrich run, which enriches for ENRICH_CHUNK_MS, 6 at a time,
 // then hands off to the next run until the queue is empty or the cap is hit.
-// A lock event (catalog.enrich_running, 2 min) stops webhook bursts from
+// A lock event (catalog.enrich_running, 5 min) stops webhook bursts from
 // starting parallel chains; chained runs carry on through their own lock.
 const ENRICH_DAILY_CAP = Number(process.env.ENRICH_DAILY_CAP) || 500;
-const ENRICH_CHUNK_MS = 20000;
+const ENRICH_CHUNK_MS = 200000; // ≈ 140 products per run: a 500/day cap is ~4 hops (Vercel's loop limit, see SYNC_CHUNK_MS)
 const ENRICH_PARALLEL = 6;
 async function maybeEnrich(storeId) {
   try {
@@ -1149,7 +1150,7 @@ function validEnrichJob(j) {
 async function runEnrichJob(j) {
   const store = j.store;
   if (!j.chained) {
-    const since = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+    const since = new Date(Date.now() - 5 * 60 * 1000).toISOString(); // longer than one run (ENRICH_CHUNK_MS)
     const lock = await sb('GET', `/salla_events?select=id&store_id=eq.${encodeURIComponent(store)}&event_type=eq.catalog.enrich_running&created_at=gte.${encodeURIComponent(since)}&limit=1`);
     if (!lock.ok || (Array.isArray(lock.data) && lock.data.length)) return { store, skipped: 'running' };
   }
