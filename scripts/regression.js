@@ -52,7 +52,7 @@ async function run(c) {
       })
     });
     const body = await res.json().catch(() => ({}));
-    return { ...c, status: res.status, reply: body.reply || body.error || '', ms: Date.now() - started };
+    return { ...c, status: res.status, reply: body.reply || body.error || '', ms: Date.now() - started, ...(body.debug ? { debug: body.debug } : {}) };
   } catch (err) {
     return { ...c, status: 0, reply: `ERROR: ${err.message}`, ms: Date.now() - started };
   }

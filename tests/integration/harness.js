@@ -22,7 +22,7 @@ function match(row, q) {
     if (op === 'lt' && !(cell < val)) return false;
     if (op === 'lte' && !(cell <= val)) return false;
     if (op === 'in' && !val.slice(1, -1).split(',').includes(String(cell))) return false;
-    if (op === 'is' && val === 'null' && !(row[k] === null || row[k] === undefined)) return false;
+    if (op === 'is' && val === 'null' && !(cell === null || cell === undefined)) return false;
     if (op === 'not' && val === 'is.null' && (row[k] === null || row[k] === undefined)) return false;
   }
   return true;
@@ -157,6 +157,11 @@ srv.listen(8443, async () => {
   ok('order more than 7 days after the chat is not attributed', db.orders.at(-1).session_id === null);
   r = await call(h, 'POST', '/api/salla/webhook', { authorization: 'Bearer privatesecret' }, { event: 'order.created', merchant: 999, data: { id: 72, customer: { id: 55 }, date: { date: riyadh(Date.now() + 60000) } } });
   ok('order shortly after the chat is attributed', db.orders.at(-1).session_id === 'session_2_demodemo');
+  r = await call(h, 'POST', '/api/index', DEMO, { messages: msg, sessionId: 'session_9_testdevice', test: true });
+  ok('test-device chat is logged with usage.test', db.conversations.at(-1)?.session_id === 'session_9_testdevice' && db.conversations.at(-1).usage?.test === true);
+  await call(h, 'POST', '/api/identify', DEMO, { sessionId: 'session_9_testdevice', customerId: '56' });
+  r = await call(h, 'POST', '/api/salla/webhook', { authorization: 'Bearer privatesecret' }, { event: 'order.created', merchant: 999, data: { id: 73, customer: { id: 56 }, date: { date: riyadh(Date.now() + 60000) } } });
+  ok('order after a test-device chat is not attributed', db.orders.at(-1).salla_order_id === '73' && db.orders.at(-1).session_id === null);
   process.env.ATTRIBUTION_EXCLUDE_CUSTOMERS = '55';
   r = await call(h, 'POST', '/api/salla/webhook', { authorization: 'Bearer privatesecret' }, { event: 'order.created', merchant: 999, data: { id: 73, customer: { id: 55 }, date: { date: riyadh(Date.now() + 60000) } } });
   ok('excluded customer (owner) never attributed', db.orders.at(-1).session_id === null && db.orders.at(-1).attribution_method === 'excluded');
@@ -745,6 +750,9 @@ srv.listen(8443, async () => {
   global.fakeClaude = async () => ({ usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: 'مش متوفر دلوقتي، ليه كده؟ أقرب شي ليه البديل\nCHOICES: [عايز بديل]' }] });
   r = await call(h, 'POST', '/api/index', DRIP, { messages: msg, sessionId: 'session_regress_dialect' });
   ok('enforceSaudi fixes Egyptian words, keeps Hijazi "ليه" (to it), first person in CHOICES', r.body.reply === 'مو متوفر الحين، ليش كذا؟ أقرب شي ليه البديل\nCHOICES: [أبغى بديل]');
+  global.fakeClaude = async () => ({ usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: 'تفضل 🙂\n\n---\n\n🚫 **ممنوع أقول "نسخة"** عن أي عطر\n\nCHOICES: [أضيف للسلة] [أكملت الطلب ✅] [أبغى خيار ثاني]' }] });
+  r = await call(h, 'POST', '/api/index', DRIP, { messages: msg, sessionId: 'session_regress_clean' });
+  ok('reply cleanup: cart/checkout chips and leaked rule lines removed', r.body.reply === 'تفضل 🙂\n\nCHOICES: [أبغى خيار ثاني]');
   global.fakeClaude = null;
   r = await call(h, 'POST', '/api/index', DRIP, { messages: msg, sessionId: 'session_regress_tools3' });
   ok('tools off: prompt-catalog mode unchanged', r.status === 200 && r.body.reply.includes('حراز'));
