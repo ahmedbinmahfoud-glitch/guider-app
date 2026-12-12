@@ -1853,7 +1853,7 @@ function buildToolPrompt(base) {
   if (start === -1 || end === -1) throw new Error('tool prompt markers missing');
   let out = base.slice(0, start) + TOOL_CATALOG_RULES + base.slice(end);
   out = out.replace(/\*\*لا تكتب روابط منتجات بنفسك أبداً\.\*\*[^\n]*\n[^\n]*\n/,
-    '**روابط المنتجات:** اكتب رابط المنتج اللي ترشّحه مرة وحدة بصيغة [اسم المنتج](url)، والـ url من نتائج search_products فقط، للحجم اللي تقترحه (٢٥٠ جرام افتراضياً). أي رابط غيره ينحذف تلقائياً.\n');
+    '**روابط المنتجات:** اكتب رابط المنتج اللي ترشّحه مرة وحدة بصيغة [اسم المنتج](url)، والـ url هو الرمز القصير من نتائج search_products كما هو (مثل p123456)، للحجم اللي تقترحه (٢٥٠ جرام افتراضياً). لا تكتب https. أي رابط غيره ينحذف تلقائياً.\n');
   return out;
 }
 const TOOL_SYSTEM_PROMPT = buildToolPrompt(SYSTEM_PROMPT);
@@ -2042,6 +2042,22 @@ const MAX_TOOL_ROUNDS = 3;
 const SIMILAR_RE = /(يشبه|شبيه|يشابه|زي|مثل|قريب من|قريبة من|نفس (?:ريحة|ريحه|طابع|ستايل)|أحب|احب|حبيت|يعجبني|عاجبني|بديل|\blike\b|similar|alternative|dupe)/i;
 async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, page, guest, testOrders) {
   const allowed = new Set();
+  // Short product refs (latency, 2026-12-12): tool results give the model
+  // "p<id>" instead of the full product URL; keepAllowedLinks expands
+  // [name](p<id>) back to the URL. Nalo's Arabic URLs (~100 chars) were about
+  // a quarter of every recommendation and output tokens are most of the wait.
+  const refs = new Map();
+  allowed.refs = refs;
+  const forModel = out => {
+    collectUrls(out, allowed);
+    return JSON.stringify(out, (k, v) => {
+      if (k !== 'url' || typeof v !== 'string') return v;
+      const id = (v.match(/\/p(\d+)(?:[\/?#]|$)/) || [])[1];
+      if (!id) return v;
+      refs.set('p' + id, v);
+      return 'p' + id;
+    });
+  };
   const texts = [];
 
   const convo = messages.map(m => m && m.role === 'assistant' ? { ...m, content: keepAllowedLinks(m.content, null) } : m);
@@ -2118,7 +2134,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
       collectUrls(out, allowed);
       system.push({ type: 'text', text: `🛍️ الزبون فاتح الحين صفحة هذا المنتج: ${hit[0].name}. لو سؤاله عام ("يناسبني؟"، "وش طعمه؟"، "شي يشبهه") فهو يقصد هذا المنتج؛ معلوماته في نتيجة page_product. لا تعيد له رابط نفس الصفحة إلا لو طلبه.` });
       convo.push({ role: 'assistant', content: [{ type: 'tool_use', id: 'page_product', name: 'search_products', input: { query: hit[0].name, include_unavailable: true } }] });
-      convo.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'page_product', content: JSON.stringify(out) }] });
+      convo.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'page_product', content: forModel(out) }] });
     }
   }
   if (named.length && convo.length && convo[convo.length - 1].role === 'user') {
@@ -2130,15 +2146,13 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
       cat.lookup(storeId, named),
       wantsSimilar ? cat.similarTo(storeId, named[0]).catch(() => null) : null
     ]);
-    collectUrls(out, allowed);
     convo.push({ role: 'assistant', content: [{ type: 'tool_use', id: 'auto_lookup', name: 'search_products', input: { query: named.join('، '), include_unavailable: true } }] });
-    convo.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'auto_lookup', content: JSON.stringify(out) }] });
+    convo.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'auto_lookup', content: forModel(out) }] });
     if (sim && sim.count) {
       answerWithoutTools = true;
-      collectUrls(sim, allowed);
       sim.note = 'هذي أقرب العطور المتوفرة لنوتات العطر المرجعي، محسوبة مسبقاً. لو العطر المرجعي نفسه متوفر اعرضه أولاً، ثم أفضل بديلين من هنا. جاوب مباشرة بدون بحث إضافي.';
       convo.push({ role: 'assistant', content: [{ type: 'tool_use', id: 'similar_auto', name: 'search_products', input: { similar_notes: sim.reference_notes } }] });
-      convo.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'similar_auto', content: JSON.stringify(sim) }] });
+      convo.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'similar_auto', content: forModel(sim) }] });
     }
   }
   if (m) m.prep_ms = Date.now() - m.started;
@@ -2212,8 +2226,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
         return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify({ ok: true, note: 'زر تسجيل الدخول بيظهر تحت ردك. لو ما كتبت جوابك وسبب الزر قبل، اكتبهم الحين (جملة وحدة لطيفة بالسبب). لا تكرر اللي كتبته، ولا تطلب أي بيانات.' }) };
       }
       try { out = await cat.run(storeId, b.name, b.input, { sessionId, requestWhatsapp: profile.requestWhatsapp }); } catch (err) { out = { error: err.message }; }
-      collectUrls(out, allowed);
-      return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(out), ...(out && out.error ? { is_error: true } : {}) };
+      return { type: 'tool_result', tool_use_id: b.id, content: forModel(out), ...(out && out.error ? { is_error: true } : {}) };
     }));
     if (m) m.tool_ms += Date.now() - toolStart;
     convo.push({ role: 'user', content: results });
