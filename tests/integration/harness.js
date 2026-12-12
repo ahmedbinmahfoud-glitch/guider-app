@@ -745,6 +745,9 @@ srv.listen(8443, async () => {
   global.fakeClaude = async () => ({ usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: 'مش متوفر دلوقتي، ليه كده؟ أقرب شي ليه البديل\nCHOICES: [عايز بديل]' }] });
   r = await call(h, 'POST', '/api/index', DRIP, { messages: msg, sessionId: 'session_regress_dialect' });
   ok('enforceSaudi fixes Egyptian words, keeps Hijazi "ليه" (to it), first person in CHOICES', r.body.reply === 'مو متوفر الحين، ليش كذا؟ أقرب شي ليه البديل\nCHOICES: [أبغى بديل]');
+  global.fakeClaude = async () => ({ usage: {}, stop_reason: 'end_turn', content: [{ type: 'text', text: 'تفضل 🙂\n\n---\n\n🚫 **ممنوع أقول "نسخة"** عن أي عطر\n\nCHOICES: [أضيف للسلة] [أكملت الطلب ✅] [أبغى خيار ثاني]' }] });
+  r = await call(h, 'POST', '/api/index', DRIP, { messages: msg, sessionId: 'session_regress_clean' });
+  ok('reply cleanup: cart/checkout chips and leaked rule lines removed', r.body.reply === 'تفضل 🙂\n\nCHOICES: [أبغى خيار ثاني]');
   global.fakeClaude = null;
   r = await call(h, 'POST', '/api/index', DRIP, { messages: msg, sessionId: 'session_regress_tools3' });
   ok('tools off: prompt-catalog mode unchanged', r.status === 200 && r.body.reply.includes('حراز'));
