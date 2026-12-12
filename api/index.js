@@ -630,6 +630,8 @@ async function attributeToSession(orderData, storeId) {
   const conv = await sb('GET', `/conversations?select=session_id,created_at` +
     `&store_id=eq.${encodeURIComponent(storeId)}&session_id=in.(${sessions.join(',')})` +
     `&created_at=gte.${encodeURIComponent(from)}&created_at=lte.${encodeURIComponent(to)}` +
+    // Conversations from test devices (?guider=test) never earn attribution.
+    `&usage->>test=is.null` +
     `&order=created_at.desc&limit=1`);
   if (conv.ok && Array.isArray(conv.data) && conv.data.length) {
     return { session_id: conv.data[0].session_id, method: 'customer_id', confidence: 'high' };
@@ -2015,7 +2017,7 @@ function finishToolReply(text, allowed) {
 // chips are dropped. Lines that leak an internal rule ("🚫 ممنوع أقول…",
 // regression copy_request) are removed from the body.
 const FAKE_ACTION_CHOICE_RE = /(سل[ةه]|سلتي|أكملت|اكملت|كملت|كمّلت|أتممت|اتممت|إتمام|اتمام|checkout|add to cart|\bcart\b|i ordered|ordered it|bought it)/i;
-const LEAKED_RULE_RE = /^\s*(?:[-•*>]\s*)?(?:\*\*)?\s*(?:🚫|⛔|❌)|ممنوع (?:أقول|اقول|علي|عليّ)|قاعدتي|(?:my|the) (?:rules?|instructions?) (?:say|forbid)/i;
+const LEAKED_RULE_RE = /^\s*(?:[-•*>]\s*)?(?:\*\*)?\s*(?:🚫|⛔|❌)|ممنوع (?:أقول|اقول|علي|عليّ)|قاعدتي|(?:my|the) (?:rules?|instructions?) (?:say|forbid)|═{5,}|قواعد ومسارات|CART_NOTE|search_products|request_perfume|request_login|tool_choice|system prompt/i;
 function cleanReply(text) {
   if (!text) return text;
   const cut = text.indexOf('CHOICES:');
@@ -2602,6 +2604,9 @@ module.exports = async (req, res) => {
       const dropOff = detectDropOffStep(updatedMessages);
       const { started, ...usage } = metrics;
       if (chArm) usage.chat_holdout = { test: ch.test, arm: chArm };
+      // Test devices (?guider=test) are logged but flagged, so stats,
+      // attribution and reports leave them out (Ahmed 2026-12-12).
+      if (req.body.test === true) usage.test = true;
       usage.dialect_fixes = dialectFixes.reduce((n, c) => n + c.count, 0);
       const latencyMs = Date.now() - started;
       console.log('TURN', JSON.stringify({ storeId, latency_ms: latencyMs, ...usage }));
