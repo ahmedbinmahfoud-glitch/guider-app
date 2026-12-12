@@ -2014,7 +2014,7 @@ function finishToolReply(text, allowed) {
 // action, and the bot then congratulated an order that never happened. Such
 // chips are dropped. Lines that leak an internal rule ("🚫 ممنوع أقول…",
 // regression copy_request) are removed from the body.
-const FAKE_ACTION_CHOICE_RE = /(سل[ةه]|سلتي|أكملت|اكملت|كملت|كمّلت|أتممت|اتممت|إتمام|اتمام|اشتريت|اشتريته|طلبته|checkout|add to cart|\bcart\b|i ordered|ordered it|bought it)/i;
+const FAKE_ACTION_CHOICE_RE = /(سل[ةه]|سلتي|أكملت|اكملت|كملت|كمّلت|أتممت|اتممت|إتمام|اتمام|checkout|add to cart|\bcart\b|i ordered|ordered it|bought it)/i;
 const LEAKED_RULE_RE = /^\s*(?:[-•*>]\s*)?(?:\*\*)?\s*(?:🚫|⛔|❌)|ممنوع (?:أقول|اقول|علي|عليّ)|قاعدتي|(?:my|the) (?:rules?|instructions?) (?:say|forbid)/i;
 function cleanReply(text) {
   if (!text) return text;
