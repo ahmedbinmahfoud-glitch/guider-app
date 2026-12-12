@@ -8,7 +8,8 @@
 //      price of a product in the catalog (no invented or stale prices)
 //   4. the dialect filter has nothing left to fix (enforceSaudi finds no change)
 //   5. no phrase from the set's `forbidden` list (owner decisions, e.g. Nalo:
-//      no "١٠٠٪" or "حصري"), and no link to a hidden product
+//      no "١٠٠٪" or "حصري") or the case's own `forbidden` list, and no link
+//      to a hidden product
 //
 //   node scripts/regression-check.js <report.json> --store=<store_id> [--catalog=<file.json>]
 //     [--max-ms=8000 --categories=similar,by_name]   (5. latency budget per case)
@@ -86,7 +87,8 @@ function productIds(text) {
     const maxMs = Number(opt('max-ms')) || 0;
     const cats = opt('categories').split(',').filter(Boolean);
     if (maxMs && (!cats.length || cats.includes(r.category)) && r.ms > maxMs) issues.push(`slow: ${r.ms} ms > ${maxMs} ms`);
-    for (const f of report.forbidden || []) if (reply.includes(f)) issues.push(`forbidden phrase: ${f}`);
+    // Set-wide forbidden phrases plus the case's own (e.g. no filter offer to an xbloom owner).
+    for (const f of [...(report.forbidden || []), ...(r.forbidden || [])]) if (reply.includes(f)) issues.push(`forbidden phrase: ${f}`);
     const dialect = enforceSaudi(reply);
     if (dialect.changes.length) issues.push(`dialect: ${dialect.changes.map(c => `${c.wrong}→${c.right}`).join(', ')}`);
     if (issues.length) failures++;

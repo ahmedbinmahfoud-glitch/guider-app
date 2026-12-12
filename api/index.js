@@ -259,6 +259,22 @@ const ENGLISH_NOTE = `🌐 The customer is writing in English. Reply entirely in
 // brand name in Latin letters ("Baccarat Rouge 540", "Fellow ode 2") is not
 // a language switch (Nalo regression 2026-12-02).
 const EN_FUNCTION_WORDS = /\b(i|i'm|im|you|your|do|does|did|have|has|want|need|looking|for|something|like|similar|cheaper|please|what|which|how|can|could|would|is|are|the|an|and|but|with|my|me|recommend|price|much|any|this|that|it|hi|hello|hey|thanks|thank|good|best|buy|order|gift|smell|scent|coffee)\b/i;
+// Drip On owner rule (2026-12-12): the store's filters are V60 size-02
+// filters; a shopper who mentioned xbloom anywhere must never be offered
+// them (complaint risk). Backstop to the playbook rule: filter products are
+// removed from every catalog result in that conversation, so their links
+// never reach the reply either (only tool-returned URLs survive).
+const XBLOOM_RE = /x\s?-?bloom|[اإ]كس\s?بلوم/i;
+const FILTER_PRODUCT_RE = /فلتر|فلاتر|filter/i;
+function mentionsXbloom(messages) {
+  return (messages || []).some(m => m && typeof m.content === 'string' && XBLOOM_RE.test(m.content));
+}
+function withoutFilters(out) {
+  if (!out || !Array.isArray(out.results)) return out;
+  const results = out.results.filter(r => r.type === 'beans' || r.type === 'drip_bag' || !FILTER_PRODUCT_RE.test(String(r.name || '')));
+  if (results.length === out.results.length) return out;
+  return { ...out, count: results.length, results, xbloom_note: 'الزبون عنده xbloom: فلاتر المتجر للـV60 مقاس 02 فقط ولا تناسب xbloom. لا تقترح أي فلتر.' };
+}
 function customerWritesEnglish(messages) {
   const users = messages.filter(m => m && m.role === 'user' && typeof m.content === 'string');
   for (let i = users.length - 1; i >= 0; i--) {
@@ -2017,6 +2033,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
   const profile = await storeProfile(storeId);
   const cat = catalogFor(profile);
   for (const u of profile.allowedLinks || []) allowed.add(u);
+  const noFilters = profile.vertical === 'coffee' && mentionsXbloom(messages);
   // The login button is offered only to a shopper the widget reports as a
   // guest (an older widget sends nothing: no offer), with no identity on
   // record, once per session.
@@ -2089,7 +2106,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
     // computed here so the bot answers in one round (was 3 rounds, 17–23 s).
     const wantsSimilar = typeof cat.similarTo === 'function' && SIMILAR_RE.test(lastUser);
     const [out, sim] = await Promise.all([
-      cat.lookup(storeId, named),
+      cat.lookup(storeId, named).then(o => (noFilters ? withoutFilters(o) : o)),
       wantsSimilar ? cat.similarTo(storeId, named[0]).catch(() => null) : null
     ]);
     collectUrls(out, allowed);
@@ -2161,6 +2178,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
         return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify({ ok: true, note: 'زر تسجيل الدخول بيظهر تحت ردك. لو ما كتبت جوابك وسبب الزر قبل، اكتبهم الحين (جملة وحدة لطيفة بالسبب). لا تكرر اللي كتبته، ولا تطلب أي بيانات.' }) };
       }
       try { out = await cat.run(storeId, b.name, b.input, { sessionId, requestWhatsapp: profile.requestWhatsapp }); } catch (err) { out = { error: err.message }; }
+      if (noFilters) out = withoutFilters(out);
       collectUrls(out, allowed);
       return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(out), ...(out && out.error ? { is_error: true } : {}) };
     }));
