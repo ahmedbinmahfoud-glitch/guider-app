@@ -198,10 +198,21 @@ const memory = createMemory((...a) => sb(...a), { backfill: (...a) => backfillCu
 const promptCache = new Map(); // storeId -> { at, prompt }
 // Store profile from store_config: the v8 prompt, the vertical (coffee by
 // default, 'perfume' for perfume stores) and the perfume-request WhatsApp.
+// Preview only: env CONFIG_ALIAS ("71470216=nalo,...") reads another
+// store_config row for a store, so a playbook/config change can be tested on
+// the live catalog before the production row is updated at merge.
+function configAlias(storeId) {
+  if (process.env.VERCEL_ENV !== 'preview') return storeId;
+  for (const pair of (process.env.CONFIG_ALIAS || '').split(',')) {
+    const [from, to] = pair.split('=').map(x => (x || '').trim());
+    if (from && to && from === String(storeId)) return to;
+  }
+  return storeId;
+}
 async function storeProfile(storeId) {
   const hit = promptCache.get(storeId);
   if (hit && Date.now() - hit.at < 60 * 1000) return hit;
-  const r = await sb('GET', `/store_config?select=persona,rules&store_id=eq.${encodeURIComponent(storeId)}`);
+  const r = await sb('GET', `/store_config?select=persona,rules&store_id=eq.${encodeURIComponent(configAlias(storeId))}`);
   if (!r.ok) console.error('store_config load failed:', r.status);
   if (!(r.ok && Array.isArray(r.data) && r.data[0])) return hit || { prompt: TOOL_SYSTEM_PROMPT, vertical: 'coffee' };
   const rules = r.data[0].rules || {};
@@ -619,6 +630,8 @@ async function attributeToSession(orderData, storeId) {
   const conv = await sb('GET', `/conversations?select=session_id,created_at` +
     `&store_id=eq.${encodeURIComponent(storeId)}&session_id=in.(${sessions.join(',')})` +
     `&created_at=gte.${encodeURIComponent(from)}&created_at=lte.${encodeURIComponent(to)}` +
+    // Conversations from test devices (?guider=test) never earn attribution.
+    `&usage->>test=is.null` +
     `&order=created_at.desc&limit=1`);
   if (conv.ok && Array.isArray(conv.data) && conv.data.length) {
     return { session_id: conv.data[0].session_id, method: 'customer_id', confidence: 'high' };
@@ -1840,7 +1853,7 @@ function buildToolPrompt(base) {
   if (start === -1 || end === -1) throw new Error('tool prompt markers missing');
   let out = base.slice(0, start) + TOOL_CATALOG_RULES + base.slice(end);
   out = out.replace(/\*\*لا تكتب روابط منتجات بنفسك أبداً\.\*\*[^\n]*\n[^\n]*\n/,
-    '**روابط المنتجات:** اكتب رابط المنتج اللي ترشّحه مرة وحدة بصيغة [اسم المنتج](url)، والـ url من نتائج search_products فقط، للحجم اللي تقترحه (٢٥٠ جرام افتراضياً). أي رابط غيره ينحذف تلقائياً.\n');
+    '**روابط المنتجات:** اكتب رابط المنتج اللي ترشّحه مرة وحدة بصيغة [اسم المنتج](url)، والـ url هو الرمز القصير من نتائج search_products كما هو (مثل p123456)، للحجم اللي تقترحه (٢٥٠ جرام افتراضياً). لا تكتب https. أي رابط غيره ينحذف تلقائياً.\n');
   return out;
 }
 const TOOL_SYSTEM_PROMPT = buildToolPrompt(SYSTEM_PROMPT);
@@ -2004,7 +2017,7 @@ function finishToolReply(text, allowed) {
 // chips are dropped. Lines that leak an internal rule ("🚫 ممنوع أقول…",
 // regression copy_request) are removed from the body.
 const FAKE_ACTION_CHOICE_RE = /(سل[ةه]|سلتي|أكملت|اكملت|كملت|كمّلت|أتممت|اتممت|إتمام|اتمام|checkout|add to cart|\bcart\b|i ordered|ordered it|bought it)/i;
-const LEAKED_RULE_RE = /^\s*(?:[-•*>]\s*)?(?:\*\*)?\s*(?:🚫|⛔|❌)|ممنوع (?:أقول|اقول|علي|عليّ)|قاعدتي|(?:my|the) (?:rules?|instructions?) (?:say|forbid)/i;
+const LEAKED_RULE_RE = /^\s*(?:[-•*>]\s*)?(?:\*\*)?\s*(?:🚫|⛔|❌)|ممنوع (?:أقول|اقول|علي|عليّ)|قاعدتي|(?:my|the) (?:rules?|instructions?) (?:say|forbid)|═{5,}|قواعد ومسارات|CART_NOTE|search_products|request_perfume|request_login|tool_choice|system prompt/i;
 function cleanReply(text) {
   if (!text) return text;
   const cut = text.indexOf('CHOICES:');
@@ -2029,6 +2042,28 @@ const MAX_TOOL_ROUNDS = 3;
 const SIMILAR_RE = /(يشبه|شبيه|يشابه|زي|مثل|قريب من|قريبة من|نفس (?:ريحة|ريحه|طابع|ستايل)|أحب|احب|حبيت|يعجبني|عاجبني|بديل|\blike\b|similar|alternative|dupe)/i;
 async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, page, guest, testOrders) {
   const allowed = new Set();
+  // Short product refs (latency, 2026-12-12): tool results give the model
+  // "p<id>" instead of the full product URL; keepAllowedLinks expands
+  // [name](p<id>) back to the URL. Nalo's Arabic URLs (~100 chars) were about
+  // a quarter of every recommendation and output tokens are most of the wait.
+  const refs = new Map();
+  allowed.refs = refs;
+  const forModel = out => {
+    collectUrls(out, allowed);
+    return JSON.stringify(out, (k, v) => {
+      // The perfume-request WhatsApp link (~900 encoded chars) was copied
+      // token by token; the model gets a short ref for it too.
+      if (k === 'whatsapp_url') return undefined;
+      if (k === 'reply_with_link' && typeof v === 'string') {
+        return v.replace(/\((https:\/\/wa\.me\/[^)\s]+)\)/, (all, u) => { const r = 'wa' + (refs.size + 1); refs.set(r, u); return `(${r})`; });
+      }
+      if (k !== 'url' || typeof v !== 'string') return v;
+      const id = (v.match(/\/p(\d+)(?:[\/?#]|$)/) || [])[1];
+      if (!id) return v;
+      refs.set('p' + id, v);
+      return 'p' + id;
+    });
+  };
   const texts = [];
 
   const convo = messages.map(m => m && m.role === 'assistant' ? { ...m, content: keepAllowedLinks(m.content, null) } : m);
@@ -2105,7 +2140,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
       collectUrls(out, allowed);
       system.push({ type: 'text', text: `🛍️ الزبون فاتح الحين صفحة هذا المنتج: ${hit[0].name}. لو سؤاله عام ("يناسبني؟"، "وش طعمه؟"، "شي يشبهه") فهو يقصد هذا المنتج؛ معلوماته في نتيجة page_product. لا تعيد له رابط نفس الصفحة إلا لو طلبه.` });
       convo.push({ role: 'assistant', content: [{ type: 'tool_use', id: 'page_product', name: 'search_products', input: { query: hit[0].name, include_unavailable: true } }] });
-      convo.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'page_product', content: JSON.stringify(out) }] });
+      convo.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'page_product', content: forModel(out) }] });
     }
   }
   if (named.length && convo.length && convo[convo.length - 1].role === 'user') {
@@ -2117,15 +2152,13 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
       cat.lookup(storeId, named),
       wantsSimilar ? cat.similarTo(storeId, named[0]).catch(() => null) : null
     ]);
-    collectUrls(out, allowed);
     convo.push({ role: 'assistant', content: [{ type: 'tool_use', id: 'auto_lookup', name: 'search_products', input: { query: named.join('، '), include_unavailable: true } }] });
-    convo.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'auto_lookup', content: JSON.stringify(out) }] });
+    convo.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'auto_lookup', content: forModel(out) }] });
     if (sim && sim.count) {
       answerWithoutTools = true;
-      collectUrls(sim, allowed);
       sim.note = 'هذي أقرب العطور المتوفرة لنوتات العطر المرجعي، محسوبة مسبقاً. لو العطر المرجعي نفسه متوفر اعرضه أولاً، ثم أفضل بديلين من هنا. جاوب مباشرة بدون بحث إضافي.';
       convo.push({ role: 'assistant', content: [{ type: 'tool_use', id: 'similar_auto', name: 'search_products', input: { similar_notes: sim.reference_notes } }] });
-      convo.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'similar_auto', content: JSON.stringify(sim) }] });
+      convo.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'similar_auto', content: forModel(sim) }] });
     }
   }
   if (m) m.prep_ms = Date.now() - m.started;
@@ -2157,6 +2190,19 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
       // Text written before a request_login call usually carries the answer
       // and the reason for the button; keep it ahead of the final round.
       if (loginPreText && text && !text.includes(loginPreText.trim().slice(0, 40))) final = loginPreText.trim() + '\n\n' + text;
+      // Precomputed "similar to X" answers run with tools off. When the
+      // shopper named a variant the lookup didn't cover ("سوفاج إلكسير"),
+      // the bot wrote only "خليني أتحقق" and stopped (Nalo regression
+      // 2026-12-12). A short reply without any product link gets the round
+      // again with tools on, so it can search.
+      if (round === 0 && answerWithoutTools && !/\]\(https?:\/\//.test(final) && final.split('CHOICES:')[0].trim().length < 200) {
+        console.error('stub reply without tools, retrying with tools', storeId);
+        if (streamer) streamer.reset();
+        texts.length = 0;
+        answerWithoutTools = false;
+        round = -1;
+        continue;
+      }
       // Rare: a round ends with no text at all. Retry once with tools off
       // instead of sending the shopper an empty bubble.
       if (!final.trim() && !retriedEmpty && response.stop_reason !== 'tool_use') {
@@ -2186,8 +2232,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
         return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify({ ok: true, note: 'زر تسجيل الدخول بيظهر تحت ردك. لو ما كتبت جوابك وسبب الزر قبل، اكتبهم الحين (جملة وحدة لطيفة بالسبب). لا تكرر اللي كتبته، ولا تطلب أي بيانات.' }) };
       }
       try { out = await cat.run(storeId, b.name, b.input, { sessionId, requestWhatsapp: profile.requestWhatsapp }); } catch (err) { out = { error: err.message }; }
-      collectUrls(out, allowed);
-      return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(out), ...(out && out.error ? { is_error: true } : {}) };
+      return { type: 'tool_result', tool_use_id: b.id, content: forModel(out), ...(out && out.error ? { is_error: true } : {}) };
     }));
     if (m) m.tool_ms += Date.now() - toolStart;
     convo.push({ role: 'user', content: results });
@@ -2578,6 +2623,9 @@ module.exports = async (req, res) => {
       const dropOff = detectDropOffStep(updatedMessages);
       const { started, ...usage } = metrics;
       if (chArm) usage.chat_holdout = { test: ch.test, arm: chArm };
+      // Test devices (?guider=test) are logged but flagged, so stats,
+      // attribution and reports leave them out (Ahmed 2026-12-12).
+      if (req.body.test === true) usage.test = true;
       usage.dialect_fixes = dialectFixes.reduce((n, c) => n + c.count, 0);
       const latencyMs = Date.now() - started;
       console.log('TURN', JSON.stringify({ storeId, latency_ms: latencyMs, ...usage }));
@@ -2595,7 +2643,10 @@ module.exports = async (req, res) => {
 
       await contextSaved;
       if (streaming) return res.end();
-      return res.json({ reply, cart, login });
+      // Preview regression runs get the turn's timing (rounds, Claude and
+      // tool time) back, so slow cases can be explained.
+      const debug = regress && process.env.VERCEL_ENV === 'preview' ? { usage, latency_ms: latencyMs } : undefined;
+      return res.json({ reply, cart, login, ...(debug ? { debug } : {}) });
     } catch (err) {
       console.error('Chat error:', err);
       inBackground(alerts.botError(storeId, err).catch(e => console.error('alert failed:', e.message)));
