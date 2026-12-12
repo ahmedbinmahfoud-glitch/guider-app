@@ -249,7 +249,8 @@ function abArm(testId, sessionId) {
 function cartOn(arm) { return arm === 'all' || arm === 'cart' || arm === 'test'; }
 const CART_NOTE = `🛒 زر السلة مفعّل: تحت ردك يظهر زر "أضف للسلة" لكل منتج كتبت رابطه. إتمام الطلب يكون من سلة المتجر.
 - لما ترشّح منتج، اكتب رابطه (من نتائج البحث) عشان يظهر زره، وقل مرة وحدة: "تقدر تضيفه للسلة من الزر تحت 👇".
-- هذا يلغي قاعدة "ممنوع لغة السلة": لا تقول "ضفته لك" (الزبون هو اللي يضغط)، لكن تقدر تقول "أضفه للسلة".`;
+- تقدر تقول "أضفه للسلة من الزر تحت"، لكن لا تقول "ضفته لك" أو "انضاف" (الزبون هو اللي يضغط، وأنت ما تشوف السلة).
+- زر السلة يطلع من رابط المنتج فقط. 🚫 لا تكتب خيار سلة أو شراء في CHOICES ([أضيف للسلة] ما يضيف شي).`;
 
 // Reply language follows the customer's latest message that has enough
 // letters to tell ("ok" doesn't). The prompt alone let Arabic replies through
@@ -1996,6 +1997,30 @@ function finishToolReply(text, allowed) {
   return keepAllowedLinks(flattenTables(body), allowed) + tail;
 }
 
+// Last pass over every reply (both modes, all stores), Ahmed's Nalo test
+// 2026-12-12: CHOICES are text the shopper sends, so a chip like
+// "[أضيف للسلة]" or "[أكملت الطلب ✅]" did nothing while looking like an
+// action, and the bot then congratulated an order that never happened. Such
+// chips are dropped. Lines that leak an internal rule ("🚫 ممنوع أقول…",
+// regression copy_request) are removed from the body.
+const FAKE_ACTION_CHOICE_RE = /(سل[ةه]|سلتي|أكملت|اكملت|كملت|كمّلت|أتممت|اتممت|إتمام|اتمام|checkout|add to cart|\bcart\b|i ordered|ordered it|bought it)/i;
+const LEAKED_RULE_RE = /^\s*(?:[-•*>]\s*)?(?:\*\*)?\s*(?:🚫|⛔|❌)|ممنوع (?:أقول|اقول|علي|عليّ)|قاعدتي|(?:my|the) (?:rules?|instructions?) (?:say|forbid)/i;
+function cleanReply(text) {
+  if (!text) return text;
+  const cut = text.indexOf('CHOICES:');
+  const body = cut === -1 ? text : text.slice(0, cut);
+  let tail = cut === -1 ? '' : text.slice(cut);
+  const all = tail ? [...tail.matchAll(/\[([^\]]+)\]/g)].map(m => m[1]) : [];
+  const chips = all.filter(c => !FAKE_ACTION_CHOICE_RE.test(c));
+  const lines = body.split('\n');
+  const kept = lines.filter(l => !LEAKED_RULE_RE.test(l));
+  if (chips.length === all.length && kept.length === lines.length) return text;
+  if (tail) tail = chips.length ? 'CHOICES: ' + chips.map(c => `[${c}]`).join(' ') : '';
+  // Separator lines left alone after a removed rule ("---") go too.
+  const out = kept.join('\n').replace(/\n\s*-{3,}\s*(?=\n|$)/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return tail ? `${out}\n\n${tail}` : out;
+}
+
 // Tool mode: Claude calls search_products (up to 4 rounds), then answers.
 // Only product URLs returned by the tool survive in the reply.
 // 3 rounds: searches go in parallel within a round, so a fourth round only
@@ -2545,7 +2570,7 @@ module.exports = async (req, res) => {
         : await chatWithPromptCatalog(messages, metrics);
       // Deterministic dialect pass; every replacement is logged so the
       // violation rate can be tracked.
-      const { text: reply, changes: dialectFixes } = enforceSaudi(draft);
+      const { text: reply, changes: dialectFixes } = enforceSaudi(cleanReply(draft));
       if (dialectFixes.length) console.log('DIALECT', JSON.stringify({ storeId, fixes: dialectFixes }));
 
       const updatedMessages = [...messages, { role: 'assistant', content: reply }];
