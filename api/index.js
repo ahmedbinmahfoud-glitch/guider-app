@@ -2624,7 +2624,10 @@ module.exports = async (req, res) => {
 
       await contextSaved;
       if (streaming) return res.end();
-      return res.json({ reply, cart, login });
+      // Preview regression runs get the turn's timing (rounds, Claude and
+      // tool time) back, so slow cases can be explained.
+      const debug = regress && process.env.VERCEL_ENV === 'preview' ? { usage, latency_ms: latencyMs } : undefined;
+      return res.json({ reply, cart, login, ...(debug ? { debug } : {}) });
     } catch (err) {
       console.error('Chat error:', err);
       inBackground(alerts.botError(storeId, err).catch(e => console.error('alert failed:', e.message)));
