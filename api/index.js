@@ -2051,6 +2051,12 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
   const forModel = out => {
     collectUrls(out, allowed);
     return JSON.stringify(out, (k, v) => {
+      // The perfume-request WhatsApp link (~900 encoded chars) was copied
+      // token by token; the model gets a short ref for it too.
+      if (k === 'whatsapp_url') return undefined;
+      if (k === 'reply_with_link' && typeof v === 'string') {
+        return v.replace(/\((https:\/\/wa\.me\/[^)\s]+)\)/, (all, u) => { const r = 'wa' + (refs.size + 1); refs.set(r, u); return `(${r})`; });
+      }
       if (k !== 'url' || typeof v !== 'string') return v;
       const id = (v.match(/\/p(\d+)(?:[\/?#]|$)/) || [])[1];
       if (!id) return v;
