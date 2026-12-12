@@ -2168,6 +2168,19 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
       // Text written before a request_login call usually carries the answer
       // and the reason for the button; keep it ahead of the final round.
       if (loginPreText && text && !text.includes(loginPreText.trim().slice(0, 40))) final = loginPreText.trim() + '\n\n' + text;
+      // Precomputed "similar to X" answers run with tools off. When the
+      // shopper named a variant the lookup didn't cover ("سوفاج إلكسير"),
+      // the bot wrote only "خليني أتحقق" and stopped (Nalo regression
+      // 2026-12-12). A short reply without any product link gets the round
+      // again with tools on, so it can search.
+      if (round === 0 && answerWithoutTools && !/\]\(https?:\/\//.test(final) && final.split('CHOICES:')[0].trim().length < 200) {
+        console.error('stub reply without tools, retrying with tools', storeId);
+        if (streamer) streamer.reset();
+        texts.length = 0;
+        answerWithoutTools = false;
+        round = -1;
+        continue;
+      }
       // Rare: a round ends with no text at all. Retry once with tools off
       // instead of sending the shopper an empty bubble.
       if (!final.trim() && !retriedEmpty && response.stop_reason !== 'tool_use') {
