@@ -184,11 +184,15 @@ Ahmed wants minimal involvement: you operate GitHub, Supabase and Vercel yoursel
 
 How this maps to the rest of this file: PRs still go through a branch and the regression gate, but the agent merges them itself when the conditions above hold (latency: median and p90 of the store's regression run vs. its baseline run, +10% max). "Wait for Ahmed's approval" below applies only to the return-first list above.
 
+## Staging (Ahmed, 2026-12-14)
+
+Shared code reaches live Drip On only through `staging` → `main` with Ahmed's approval (decision card, max one a day, both stores' regression + latency). Staging = all Vercel Preview deployments with `APP_ENV=staging` and the separate Supabase project `ihcehtzujpdmhfwufhcv`; production Salla secrets are production-only. Emergency: `WIDGET_OFF_STORES` without waiting, fix via staging. Details: `docs/runbooks/staging.md`. This overrides the autonomy rule for merges into `main`: the agent merges into `staging` itself, never into `main` without Ahmed.
+
 ## Engineering guardrails
 
-- Never push to `main` directly. Work on a branch and open a PR with the Vercel preview URL; merge it yourself under the autonomy rule above, otherwise wait for Ahmed.
+- Never push to `main` directly. Work on a branch, open a PR into `staging`, merge it there under the autonomy rule; `staging` → `main` only with Ahmed's approval (see Staging).
 - Never ask for, print, or commit secrets. Keys live in Vercel env vars only.
 - Before anything irreversible (production data deletion, destructive schema changes, permission changes, key rotation), describe the exact action and wait for explicit approval. Additive, reversible schema changes (a new nullable column) fall under the autonomy rule.
 - Test a full widget conversation on the preview before proposing a merge.
-- Regression gate (Ahmed, 2026-12-02): any PR that changes bot behaviour (prompt, playbook, store_config, tools, catalog logic, dialect filter, model) runs the store's regression set on its preview (`node scripts/regression.js <preview> --set=<store>`), passes `scripts/regression-check.js` (answers, live links, catalog prices, dialect), and the differences are reviewed before merge (by the agent under the autonomy rule; the baseline moves when the replies match the written rules, `scripts/regression-promote.js [--only=<id prefix>]`). Never run tests against production. PR template: `.github/pull_request_template.md`.
+- Regression gate (Ahmed, 2026-12-02): any PR that changes bot behaviour (prompt, playbook, store_config, tools, catalog logic, dialect filter, model) runs the store's regression set on the staging URL (`node scripts/regression.js <staging-url> --set=<store>`), passes `scripts/regression-check.js` (answers, live links, catalog prices, dialect), and the differences are reviewed before merge (by the agent under the autonomy rule; the baseline moves when the replies match the written rules, `scripts/regression-promote.js [--only=<id prefix>]`). Never run tests against production. PR template: `.github/pull_request_template.md`.
 - Keep this file updated: when a block finishes or a decision changes, edit this file in the same PR and tell Ahmed.
