@@ -280,8 +280,10 @@ const XBLOOM_RE = /x\s?-?bloom|[اإ]كس\s?بلوم/i;
 const FILTER_PRODUCT_RE = /فلتر|فلاتر|filter/i;
 // Uncached note for the same conversations: the playbook rule alone lost 4/4
 // regression runs of "xbloom, then V60: what do I need?" (the bot listed
-// "فلاتر مقاس 02" as a V60 need, from the playbook's own wording).
-const XBLOOM_NOTE = `☕ الزبون ذكر جهاز xbloom في هذي المحادثة (قرار صاحب المتجر): لا تذكر الفلاتر أبداً — لا فلاتر V60 ولا "مقاس 02" ولا ورق فلتر ولا أي فلتر من المتجر — حتى لو سأل عن V60 أو "وش أحتاج". لو طلب وصفة V60 أو أدواتها: أعطه الوصفة (البن، الطحن، الماء، الحرارة، الصبات) وأدوات التحضير بدون أي ذكر للفلاتر. لو سأل عن الفلاتر بنفسه: "فلاترنا للـV60 فقط، وجهاز xbloom له فلاتره الخاصة، تتوفر من xbloom."`;
+// "فلاتر مقاس 02" as a V60 need, from the playbook's own wording). Ahmed
+// 2026-12-14: V60 paper filters may be named as plain information, never
+// offered from the store (no link, price or size).
+const XBLOOM_NOTE = `☕ الزبون ذكر جهاز xbloom في هذي المحادثة (قرار صاحب المتجر): لا تقترح أي فلتر من المتجر — لا رابط فلتر، ولا سعر، ولا مقاس (لا تكتب "مقاس 02" ولا "02")، ولا "عندنا فلاتر". لو طلب وصفة V60 أو "وش أحتاج": أعطه الوصفة (البن، الطحن، الماء، الحرارة، الصبات) والأدوات، واذكر إن الـV60 يحتاج ورق فلتر V60 كمعلومة فقط، بدون اقتراح من المتجر. لو سأل عن فلاترنا أو هل تناسب xbloom: "فلاترنا للـV60 فقط، وجهاز xbloom له فلاتره الخاصة، تتوفر من xbloom."`;
 function mentionsXbloom(messages) {
   return (messages || []).some(m => m && typeof m.content === 'string' && XBLOOM_RE.test(m.content));
 }
