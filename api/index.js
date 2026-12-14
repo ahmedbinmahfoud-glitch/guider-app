@@ -8,6 +8,30 @@ const path = require('path');
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_KEY;
 
+// Staging (decided 2026-12-14, docs/runbooks/staging.md): Preview deployments
+// run with APP_ENV=staging against the separate staging Supabase project.
+// There, nothing may reach Salla (token refresh would burn the single-use
+// refresh token production depends on; sync/backfill spend the store's API
+// cap), Telegram, or customers. Each entry point checks STAGING, and
+// httpsGet/httpsPost refuse Salla hosts as a last net.
+const STAGING = process.env.APP_ENV === 'staging';
+const STAGING_BLOCKED_HOST = /(^|\.)salla\.(sa|dev|network)$|(^|\.)telegram\.org$/i;
+function stagingBlocked(hostname, what) {
+  if (!STAGING) return false;
+  console.warn('STAGING blocked', what || hostname);
+  return true;
+}
+
+// Tables and columns scripts/staging-copy.sh may write on staging.
+const STAGING_IMPORT = {
+  products: { key: 'store_id,salla_product_id', fix: r => r, cols: ['store_id', 'salla_product_id', 'name', 'sku', 'type', 'status', 'is_available',
+    'quantity', 'price', 'regular_price', 'sale_price', 'currency', 'url', 'image', 'brand', 'categories', 'options', 'description', 'metadata',
+    'synced_at', 'removed_at', 'content_hash'] },
+  store_config: { key: 'store_id', fix: r => r, cols: ['store_id', 'persona', 'rules', 'updated_at'] },
+  stores: { key: 'salla_store_id', cols: ['salla_store_id', 'store_name', 'store_domain', 'is_active', 'plan', 'salla_app', 'installed_at'],
+    fix: r => ({ ...r, access_token: '', refresh_token: null, expires_at: null, scope: null }) }
+};
+
 // Minimal PostgREST client. Returns { ok, status, data } and never throws.
 function sb(method, pathAndQuery, body, prefer) {
   return new Promise((resolve) => {
@@ -688,6 +712,7 @@ async function logSallaOrder(storeId, eventType, payload) {
 const BACKFILL_EVENT = 'memory.backfill';
 const backfilled = new Set(); // per warm instance, saves the marker lookup
 async function backfillCustomerOrders(storeId, customerId) {
+  if (stagingBlocked(null, 'backfill')) return false;
   const s = encodeURIComponent(storeId), c = String(customerId);
   if (!/^\d{1,20}$/.test(c) || backfilled.has(storeId + ':' + c)) return false;
   const done = await sb('GET', `/salla_events?select=id&store_id=eq.${s}&event_type=eq.${BACKFILL_EVENT}` +
@@ -756,6 +781,7 @@ async function logSallaEvent(storeId, eventType, payload) {
 // Easy Mode OAuth (private app): Salla posts the tokens in app.store.authorize.
 // They go to `stores` only and are never logged.
 async function handleStoreAuthorize(payload) {
+  if (stagingBlocked(null, 'store authorize')) return;
   const storeId = String(payload.merchant || '');
   const data = payload.data || {};
   if (!storeId || !data.access_token) {
@@ -809,6 +835,7 @@ async function handleStoreAuthorize(payload) {
 const REFRESH_WINDOW_MS = 5 * 86400000;
 const REFRESH_COOLDOWN_MS = 12 * 3600000;
 async function refreshExpiringTokens() {
+  if (stagingBlocked(null, 'token refresh')) return { checked: 0, refreshed: 0, skipped: 0, failed: 0, staging: true };
   const horizon = new Date(Date.now() + REFRESH_WINDOW_MS).toISOString();
   const r = await sb('GET', `/stores?select=salla_store_id,salla_app,refresh_token,updated_at` +
     `&is_active=eq.true&refresh_token=not.is.null&expires_at=lt.${encodeURIComponent(horizon)}`);
@@ -926,6 +953,7 @@ async function storeToken(storeId) {
 // page 18-20 twice.
 const SYNC_CHUNK_MS = 200000;
 async function syncStoreProducts(storeId, opts = {}) {
+  if (stagingBlocked(null, 'catalog sync')) return { storeId, ok: true, skipped: 'staging' };
   const token = await storeToken(storeId);
   if (!token) return { storeId, ok: false, reason: 'no token' };
   const t0 = Date.now();
@@ -1047,6 +1075,7 @@ function inBackground(promise) {
 }
 
 async function syncAllStores() {
+  if (stagingBlocked(null, 'sync all')) return [];
   const r = await sb('GET', '/stores?select=salla_store_id&is_active=eq.true&access_token=not.is.null');
   if (!r.ok || !Array.isArray(r.data)) return [];
   const out = [];
@@ -1120,6 +1149,7 @@ const widgetOff = storeId => (process.env.WIDGET_OFF_STORES || '').split(',').ma
 
 // product.* webhooks carry the product in `data`.
 async function handleProductEvent(storeId, eventType, payload) {
+  if (stagingBlocked(null, 'product webhook')) return;
   const p = payload && payload.data;
   if (!p || !p.id) return;
   if (eventType === 'product.deleted') {
@@ -1141,6 +1171,7 @@ const ENRICH_DAILY_CAP = Number(process.env.ENRICH_DAILY_CAP) || 500;
 const ENRICH_CHUNK_MS = 200000; // ≈ 140 products per run: a 500/day cap is ~4 hops (Vercel's loop limit, see SYNC_CHUNK_MS)
 const ENRICH_PARALLEL = 6;
 async function maybeEnrich(storeId) {
+  if (stagingBlocked(null, 'auto enrich')) return false; // Claude spend; /api/admin/enrich still works by hand
   try {
     if ((await storeProfile(String(storeId))).vertical !== 'perfume') return false;
     if (!await enricher.queueSize(String(storeId))) return false;
@@ -1188,6 +1219,7 @@ async function runEnrichJob(j) {
 }
 
 async function handleAppUninstalled(payload) {
+  if (stagingBlocked(null, 'uninstall')) return;
   const storeId = String(payload.merchant || '');
   if (!storeId) return;
   const r = await sb('PATCH', `/stores?salla_store_id=eq.${encodeURIComponent(storeId)}`, {
@@ -1201,6 +1233,7 @@ async function handleAppUninstalled(payload) {
 // the browser) + the store id. Returns true only when Salla says the token's
 // user is this customer id. Any error or mismatch = not verified.
 async function verifySallaCustomer(storeId, customerId, token) {
+  if (stagingBlocked(null, 'identify verification')) return false;
   if (typeof token !== 'string' || token.length < 20 || token.length > 4000 || !/^[\w.-]+$/.test(token)) return false;
   if (!/^\d{1,20}$/.test(String(storeId))) return false;
   try {
@@ -1219,6 +1252,7 @@ async function verifySallaCustomer(storeId, customerId, token) {
 
 function httpsGet(hostname, pathStr, headers) {
   return new Promise((resolve, reject) => {
+    if (STAGING_BLOCKED_HOST.test(hostname) && stagingBlocked(hostname)) return reject(new Error('blocked in staging'));
     const req = https.request({ hostname, path: pathStr, method: 'GET', headers }, (res) => {
       let raw = '';
       res.on('data', chunk => raw += chunk);
@@ -1262,6 +1296,7 @@ async function saveStoreToken(storeData) {
 
 function httpsPost(hostname, pathStr, headers, body) {
   return new Promise((resolve, reject) => {
+    if (STAGING_BLOCKED_HOST.test(hostname) && stagingBlocked(hostname)) return reject(new Error('blocked in staging'));
     const data = typeof body === 'string' ? body : JSON.stringify(body);
     const req = https.request({ hostname, path: pathStr, method: 'POST', headers }, (res) => {
       let raw = '';
@@ -2258,6 +2293,13 @@ module.exports = async (req, res) => {
     }
   }
 
+  // Staging never takes Salla traffic or runs the crons (Vercel only runs
+  // crons on production; this also stops a manual call).
+  if (STAGING && (urlPath.startsWith('/api/salla/') || urlPath.startsWith('/api/cron/') || urlPath === '/api/internal/sync')) {
+    console.warn('STAGING blocked route', urlPath);
+    return res.status(200).json({ skipped: 'staging' });
+  }
+
   if (urlPath === '/api/salla/callback' && req.method === 'GET') {
     const code = new URL(req.url, 'https://guider-app.vercel.app').searchParams.get('code');
     if (!code) return res.status(400).send('Missing authorization code');
@@ -2419,7 +2461,7 @@ module.exports = async (req, res) => {
   // Preview only (deployment-protected): find the Telegram chat that wrote
   // to the alerts bot (chat ids are not secret), and send a test alert.
   if (urlPath === '/api/admin/telegram' && req.method === 'POST') {
-    if (process.env.VERCEL_ENV !== 'preview') return res.status(404).json({ error: 'Not found' });
+    if (process.env.VERCEL_ENV !== 'preview' || STAGING) return res.status(404).json({ error: 'Not found' });
     if (!process.env.TELEGRAM_BOT_TOKEN) return res.status(400).json({ error: 'TELEGRAM_BOT_TOKEN not set' });
     if ((req.body || {}).action === 'test') return res.json({ sent: await alerts.telegram('✅ Guider — تنبيه تجريبي. نظام التنبيهات شغال.') });
     const r = await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/getUpdates`, { signal: AbortSignal.timeout(8000) }).catch(() => null);
@@ -2468,6 +2510,22 @@ module.exports = async (req, res) => {
     if (!/^\d{1,20}$/.test(String(store || ''))) return res.status(400).json({ error: 'store required' });
     const out = await syncStoreProducts(String(store), { budgetMs: Math.max(0, Number(budgetMs) || 0), perPage: Math.min(60, Math.max(1, Number(perPage) || 60)) });
     return res.status(out.ok ? 200 : 500).json(out);
+  }
+
+  // Staging only (deployment-protected): scripts/staging-copy.sh pushes the
+  // production catalog, store configs and store rows here (read from
+  // production, written to staging). Store rows lose every token, so staging
+  // can't call Salla even if a guard were missed. Never customer data.
+  if (urlPath === '/api/admin/staging-import' && req.method === 'POST') {
+    if (!STAGING || process.env.VERCEL_ENV === 'production') return res.status(404).json({ error: 'Not found' });
+    const { table, rows } = req.body || {};
+    const spec = STAGING_IMPORT[table];
+    if (!spec || !Array.isArray(rows) || !rows.length || rows.length > 500) return res.status(400).json({ error: 'table and 1-500 rows required' });
+    const clean = rows.map(r => spec.fix(Object.fromEntries(spec.cols.filter(c => r && r[c] !== undefined).map(c => [c, r[c]]))));
+    const r = await sb('POST', `/${table}?on_conflict=${spec.key}`, clean, 'resolution=merge-duplicates,return=minimal');
+    if (table === 'stores') storeOriginCache.at = 0;
+    if (table === 'store_config') promptCache.clear();
+    return res.status(r.ok ? 200 : 500).json({ ok: r.ok, status: r.status, rows: clean.length, error: r.ok ? undefined : r.data });
   }
 
   if (urlPath === '/api/admin/enrich' && req.method === 'POST') {
