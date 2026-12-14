@@ -8,6 +8,30 @@ const path = require('path');
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_KEY;
 
+// Staging (decided 2026-12-14, docs/runbooks/staging.md): Preview deployments
+// run with APP_ENV=staging against the separate staging Supabase project.
+// There, nothing may reach Salla (token refresh would burn the single-use
+// refresh token production depends on; sync/backfill spend the store's API
+// cap), Telegram, or customers. Each entry point checks STAGING, and
+// httpsGet/httpsPost refuse Salla hosts as a last net.
+const STAGING = process.env.APP_ENV === 'staging';
+const STAGING_BLOCKED_HOST = /(^|\.)salla\.(sa|dev|network)$|(^|\.)telegram\.org$/i;
+function stagingBlocked(hostname, what) {
+  if (!STAGING) return false;
+  console.warn('STAGING blocked', what || hostname);
+  return true;
+}
+
+// Tables and columns scripts/staging-copy.sh may write on staging.
+const STAGING_IMPORT = {
+  products: { key: 'store_id,salla_product_id', fix: r => r, cols: ['store_id', 'salla_product_id', 'name', 'sku', 'type', 'status', 'is_available',
+    'quantity', 'price', 'regular_price', 'sale_price', 'currency', 'url', 'image', 'brand', 'categories', 'options', 'description', 'metadata',
+    'synced_at', 'removed_at', 'content_hash'] },
+  store_config: { key: 'store_id', fix: r => r, cols: ['store_id', 'persona', 'rules', 'updated_at'] },
+  stores: { key: 'salla_store_id', cols: ['salla_store_id', 'store_name', 'store_domain', 'is_active', 'plan', 'salla_app', 'installed_at'],
+    fix: r => ({ ...r, access_token: '', refresh_token: null, expires_at: null, scope: null }) }
+};
+
 // Minimal PostgREST client. Returns { ok, status, data } and never throws.
 function sb(method, pathAndQuery, body, prefer) {
   return new Promise((resolve) => {
@@ -271,6 +295,28 @@ const ENGLISH_NOTE = `🌐 The customer is writing in English. Reply entirely in
 // brand name in Latin letters ("Baccarat Rouge 540", "Fellow ode 2") is not
 // a language switch (Nalo regression 2026-12-02).
 const EN_FUNCTION_WORDS = /\b(i|i'm|im|you|your|do|does|did|have|has|want|need|looking|for|something|like|similar|cheaper|please|what|which|how|can|could|would|is|are|the|an|and|but|with|my|me|recommend|price|much|any|this|that|it|hi|hello|hey|thanks|thank|good|best|buy|order|gift|smell|scent|coffee)\b/i;
+// Drip On owner rule (2026-12-12): the store's filters are V60 size-02
+// filters; a shopper who mentioned xbloom anywhere must never be offered
+// them (complaint risk). Backstop to the playbook rule: filter products are
+// removed from every catalog result in that conversation, so their links
+// never reach the reply either (only tool-returned URLs survive).
+const XBLOOM_RE = /x\s?-?bloom|[اإ]كس\s?بلوم/i;
+const FILTER_PRODUCT_RE = /فلتر|فلاتر|filter/i;
+// Uncached note for the same conversations: the playbook rule alone lost 4/4
+// regression runs of "xbloom, then V60: what do I need?" (the bot listed
+// "فلاتر مقاس 02" as a V60 need, from the playbook's own wording). Ahmed
+// 2026-12-14: V60 paper filters may be named as plain information, never
+// offered from the store (no link, price or size).
+const XBLOOM_NOTE = `☕ الزبون ذكر جهاز xbloom في هذي المحادثة (قرار صاحب المتجر): لا تقترح أي فلتر من المتجر — لا رابط فلتر، ولا سعر، ولا مقاس (لا تكتب "مقاس 02" ولا "02")، ولا "عندنا فلاتر". لو طلب وصفة V60 أو "وش أحتاج": أعطه الوصفة (البن، الطحن، الماء، الحرارة، الصبات) والأدوات، واذكر إن الـV60 يحتاج ورق فلتر V60 كمعلومة فقط، بدون اقتراح من المتجر. لو سأل عن فلاترنا أو هل تناسب xbloom: "فلاترنا للـV60 فقط، وجهاز xbloom له فلاتره الخاصة، تتوفر من xbloom."`;
+function mentionsXbloom(messages) {
+  return (messages || []).some(m => m && typeof m.content === 'string' && XBLOOM_RE.test(m.content));
+}
+function withoutFilters(out) {
+  if (!out || !Array.isArray(out.results)) return out;
+  const results = out.results.filter(r => r.type === 'beans' || r.type === 'drip_bag' || !FILTER_PRODUCT_RE.test(String(r.name || '')));
+  if (results.length === out.results.length) return out;
+  return { ...out, count: results.length, results, xbloom_note: 'الزبون عنده xbloom: فلاتر المتجر للـV60 مقاس 02 فقط ولا تناسب xbloom. لا تقترح أي فلتر.' };
+}
 function customerWritesEnglish(messages) {
   const users = messages.filter(m => m && m.role === 'user' && typeof m.content === 'string');
   for (let i = users.length - 1; i >= 0; i--) {
@@ -688,6 +734,7 @@ async function logSallaOrder(storeId, eventType, payload) {
 const BACKFILL_EVENT = 'memory.backfill';
 const backfilled = new Set(); // per warm instance, saves the marker lookup
 async function backfillCustomerOrders(storeId, customerId) {
+  if (stagingBlocked(null, 'backfill')) return false;
   const s = encodeURIComponent(storeId), c = String(customerId);
   if (!/^\d{1,20}$/.test(c) || backfilled.has(storeId + ':' + c)) return false;
   const done = await sb('GET', `/salla_events?select=id&store_id=eq.${s}&event_type=eq.${BACKFILL_EVENT}` +
@@ -756,6 +803,7 @@ async function logSallaEvent(storeId, eventType, payload) {
 // Easy Mode OAuth (private app): Salla posts the tokens in app.store.authorize.
 // They go to `stores` only and are never logged.
 async function handleStoreAuthorize(payload) {
+  if (stagingBlocked(null, 'store authorize')) return;
   const storeId = String(payload.merchant || '');
   const data = payload.data || {};
   if (!storeId || !data.access_token) {
@@ -809,6 +857,7 @@ async function handleStoreAuthorize(payload) {
 const REFRESH_WINDOW_MS = 5 * 86400000;
 const REFRESH_COOLDOWN_MS = 12 * 3600000;
 async function refreshExpiringTokens() {
+  if (stagingBlocked(null, 'token refresh')) return { checked: 0, refreshed: 0, skipped: 0, failed: 0, staging: true };
   const horizon = new Date(Date.now() + REFRESH_WINDOW_MS).toISOString();
   const r = await sb('GET', `/stores?select=salla_store_id,salla_app,refresh_token,updated_at` +
     `&is_active=eq.true&refresh_token=not.is.null&expires_at=lt.${encodeURIComponent(horizon)}`);
@@ -926,6 +975,7 @@ async function storeToken(storeId) {
 // page 18-20 twice.
 const SYNC_CHUNK_MS = 200000;
 async function syncStoreProducts(storeId, opts = {}) {
+  if (stagingBlocked(null, 'catalog sync')) return { storeId, ok: true, skipped: 'staging' };
   const token = await storeToken(storeId);
   if (!token) return { storeId, ok: false, reason: 'no token' };
   const t0 = Date.now();
@@ -1047,6 +1097,7 @@ function inBackground(promise) {
 }
 
 async function syncAllStores() {
+  if (stagingBlocked(null, 'sync all')) return [];
   const r = await sb('GET', '/stores?select=salla_store_id&is_active=eq.true&access_token=not.is.null');
   if (!r.ok || !Array.isArray(r.data)) return [];
   const out = [];
@@ -1120,6 +1171,7 @@ const widgetOff = storeId => (process.env.WIDGET_OFF_STORES || '').split(',').ma
 
 // product.* webhooks carry the product in `data`.
 async function handleProductEvent(storeId, eventType, payload) {
+  if (stagingBlocked(null, 'product webhook')) return;
   const p = payload && payload.data;
   if (!p || !p.id) return;
   if (eventType === 'product.deleted') {
@@ -1141,6 +1193,7 @@ const ENRICH_DAILY_CAP = Number(process.env.ENRICH_DAILY_CAP) || 500;
 const ENRICH_CHUNK_MS = 200000; // ≈ 140 products per run: a 500/day cap is ~4 hops (Vercel's loop limit, see SYNC_CHUNK_MS)
 const ENRICH_PARALLEL = 6;
 async function maybeEnrich(storeId) {
+  if (stagingBlocked(null, 'auto enrich')) return false; // Claude spend; /api/admin/enrich still works by hand
   try {
     if ((await storeProfile(String(storeId))).vertical !== 'perfume') return false;
     if (!await enricher.queueSize(String(storeId))) return false;
@@ -1188,6 +1241,7 @@ async function runEnrichJob(j) {
 }
 
 async function handleAppUninstalled(payload) {
+  if (stagingBlocked(null, 'uninstall')) return;
   const storeId = String(payload.merchant || '');
   if (!storeId) return;
   const r = await sb('PATCH', `/stores?salla_store_id=eq.${encodeURIComponent(storeId)}`, {
@@ -1201,6 +1255,7 @@ async function handleAppUninstalled(payload) {
 // the browser) + the store id. Returns true only when Salla says the token's
 // user is this customer id. Any error or mismatch = not verified.
 async function verifySallaCustomer(storeId, customerId, token) {
+  if (stagingBlocked(null, 'identify verification')) return false;
   if (typeof token !== 'string' || token.length < 20 || token.length > 4000 || !/^[\w.-]+$/.test(token)) return false;
   if (!/^\d{1,20}$/.test(String(storeId))) return false;
   try {
@@ -1219,6 +1274,7 @@ async function verifySallaCustomer(storeId, customerId, token) {
 
 function httpsGet(hostname, pathStr, headers) {
   return new Promise((resolve, reject) => {
+    if (STAGING_BLOCKED_HOST.test(hostname) && stagingBlocked(hostname)) return reject(new Error('blocked in staging'));
     const req = https.request({ hostname, path: pathStr, method: 'GET', headers }, (res) => {
       let raw = '';
       res.on('data', chunk => raw += chunk);
@@ -1262,6 +1318,7 @@ async function saveStoreToken(storeData) {
 
 function httpsPost(hostname, pathStr, headers, body) {
   return new Promise((resolve, reject) => {
+    if (STAGING_BLOCKED_HOST.test(hostname) && stagingBlocked(hostname)) return reject(new Error('blocked in staging'));
     const data = typeof body === 'string' ? body : JSON.stringify(body);
     const req = https.request({ hostname, path: pathStr, method: 'POST', headers }, (res) => {
       let raw = '';
@@ -2077,6 +2134,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
   const profile = await storeProfile(storeId);
   const cat = catalogFor(profile);
   for (const u of profile.allowedLinks || []) allowed.add(u);
+  const noFilters = profile.vertical === 'coffee' && mentionsXbloom(messages);
   // The login button is offered only to a shopper the widget reports as a
   // guest (an older widget sends nothing: no offer), with no identity on
   // record, once per session.
@@ -2109,6 +2167,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
     if (m) m.ab = { test: profile.experiment.id, arm: ab };
     if (ab === 'B') system.push({ type: 'text', text: profile.experiment.note });
   }
+  if (noFilters) system.push({ type: 'text', text: XBLOOM_NOTE });
   if (customerWritesEnglish(messages)) system.push({ type: 'text', text: ENGLISH_NOTE });
   if (canAskLogin) system.push({ type: 'text', text: LOGIN_NOTE });
   else if (loginCandidate && loginSeen && !mem) system.push({ type: 'text', text: LOGIN_SEEN_NOTE });
@@ -2149,7 +2208,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
     // computed here so the bot answers in one round (was 3 rounds, 17–23 s).
     const wantsSimilar = typeof cat.similarTo === 'function' && SIMILAR_RE.test(lastUser);
     const [out, sim] = await Promise.all([
-      cat.lookup(storeId, named),
+      cat.lookup(storeId, named).then(o => (noFilters ? withoutFilters(o) : o)),
       wantsSimilar ? cat.similarTo(storeId, named[0]).catch(() => null) : null
     ]);
     convo.push({ role: 'assistant', content: [{ type: 'tool_use', id: 'auto_lookup', name: 'search_products', input: { query: named.join('، '), include_unavailable: true } }] });
@@ -2232,6 +2291,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
         return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify({ ok: true, note: 'زر تسجيل الدخول بيظهر تحت ردك. لو ما كتبت جوابك وسبب الزر قبل، اكتبهم الحين (جملة وحدة لطيفة بالسبب). لا تكرر اللي كتبته، ولا تطلب أي بيانات.' }) };
       }
       try { out = await cat.run(storeId, b.name, b.input, { sessionId, requestWhatsapp: profile.requestWhatsapp }); } catch (err) { out = { error: err.message }; }
+      if (noFilters) out = withoutFilters(out);
       return { type: 'tool_result', tool_use_id: b.id, content: forModel(out), ...(out && out.error ? { is_error: true } : {}) };
     }));
     if (m) m.tool_ms += Date.now() - toolStart;
@@ -2256,6 +2316,13 @@ module.exports = async (req, res) => {
     } catch (err) {
       return res.redirect(301, 'https://cdn.jsdelivr.net/gh/ahmedbinmahfoud-glitch/guider-app@main/api/public/widget.js');
     }
+  }
+
+  // Staging never takes Salla traffic or runs the crons (Vercel only runs
+  // crons on production; this also stops a manual call).
+  if (STAGING && (urlPath.startsWith('/api/salla/') || urlPath.startsWith('/api/cron/') || urlPath === '/api/internal/sync')) {
+    console.warn('STAGING blocked route', urlPath);
+    return res.status(200).json({ skipped: 'staging' });
   }
 
   if (urlPath === '/api/salla/callback' && req.method === 'GET') {
@@ -2419,7 +2486,7 @@ module.exports = async (req, res) => {
   // Preview only (deployment-protected): find the Telegram chat that wrote
   // to the alerts bot (chat ids are not secret), and send a test alert.
   if (urlPath === '/api/admin/telegram' && req.method === 'POST') {
-    if (process.env.VERCEL_ENV !== 'preview') return res.status(404).json({ error: 'Not found' });
+    if (process.env.VERCEL_ENV !== 'preview' || STAGING) return res.status(404).json({ error: 'Not found' });
     if (!process.env.TELEGRAM_BOT_TOKEN) return res.status(400).json({ error: 'TELEGRAM_BOT_TOKEN not set' });
     if ((req.body || {}).action === 'test') return res.json({ sent: await alerts.telegram('✅ Guider — تنبيه تجريبي. نظام التنبيهات شغال.') });
     const r = await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/getUpdates`, { signal: AbortSignal.timeout(8000) }).catch(() => null);
@@ -2468,6 +2535,22 @@ module.exports = async (req, res) => {
     if (!/^\d{1,20}$/.test(String(store || ''))) return res.status(400).json({ error: 'store required' });
     const out = await syncStoreProducts(String(store), { budgetMs: Math.max(0, Number(budgetMs) || 0), perPage: Math.min(60, Math.max(1, Number(perPage) || 60)) });
     return res.status(out.ok ? 200 : 500).json(out);
+  }
+
+  // Staging only (deployment-protected): scripts/staging-copy.sh pushes the
+  // production catalog, store configs and store rows here (read from
+  // production, written to staging). Store rows lose every token, so staging
+  // can't call Salla even if a guard were missed. Never customer data.
+  if (urlPath === '/api/admin/staging-import' && req.method === 'POST') {
+    if (!STAGING || process.env.VERCEL_ENV === 'production') return res.status(404).json({ error: 'Not found' });
+    const { table, rows } = req.body || {};
+    const spec = STAGING_IMPORT[table];
+    if (!spec || !Array.isArray(rows) || !rows.length || rows.length > 500) return res.status(400).json({ error: 'table and 1-500 rows required' });
+    const clean = rows.map(r => spec.fix(Object.fromEntries(spec.cols.filter(c => r && r[c] !== undefined).map(c => [c, r[c]]))));
+    const r = await sb('POST', `/${table}?on_conflict=${spec.key}`, clean, 'resolution=merge-duplicates,return=minimal');
+    if (table === 'stores') storeOriginCache.at = 0;
+    if (table === 'store_config') promptCache.clear();
+    return res.status(r.ok ? 200 : 500).json({ ok: r.ok, status: r.status, rows: clean.length, error: r.ok ? undefined : r.data });
   }
 
   if (urlPath === '/api/admin/enrich' && req.method === 'POST') {

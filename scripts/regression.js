@@ -4,15 +4,17 @@
 //
 //   node scripts/regression.js [baseUrl] [--set=dripon|nalo] [--only=<case-id-substring>]
 //
-// baseUrl defaults to production. For a protected Vercel preview, set
-// VERCEL_BYPASS to the project's automation-bypass secret.
-// baseUrl defaults to production. Each case sends its recorded history plus the
-// user turn with a `session_regress_*` id, which the server never logs, so runs
-// don't pollute conversation data or analytics.
+// baseUrl is required: the staging URL (docs/runbooks/staging.md) or another
+// Preview. Production is refused (rule: never test on production). For a
+// protected Vercel preview, set VERCEL_BYPASS to the automation-bypass secret.
+// Each case sends its recorded history plus the user turn with a
+// `session_regress_*` id, which the server never logs.
 const fs = require('fs');
 const path = require('path');
 
-const BASE = (process.argv.find(a => /^https?:\/\//.test(a)) || 'https://guider-app.vercel.app').replace(/\/$/, '');
+const BASE = (process.argv.find(a => /^https?:\/\//.test(a)) || '').replace(/\/$/, '');
+if (!BASE) { console.error('usage: node scripts/regression.js <staging-or-preview-url> [--set=dripon|nalo]'); process.exit(2); }
+if (/^https:\/\/guider-app\.vercel\.app$/.test(BASE)) { console.error('refusing to run against production'); process.exit(2); }
 const ONLY = (process.argv.find(a => a.startsWith('--only=')) || '').slice(7);
 const SET = (process.argv.find(a => a.startsWith('--set=')) || '--set=dripon').slice(6);
 const CONCURRENCY = 3;
