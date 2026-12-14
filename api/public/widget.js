@@ -528,6 +528,11 @@
     holdoutReady.catch(function() { return null; })
   ]).then(function(res) {
     const cfg = res[0], hold = res[1];
+    // No config = this origin is not a known store (e.g. Salla's theme
+    // preview, or a domain not yet mapped) or the API failed. Stay hidden:
+    // the defaults below are Drip On's texts, and test mode can't be
+    // checked without the config.
+    if (!cfg || typeof cfg !== 'object') return;
     // Control only while the config still names the same test, so stopping
     // the holdout (env removed) shows the widget again within minutes.
     if ((hold && hold.arm === 'control' && cfg && cfg.holdout === hold.test) || (cfg && (cfg.disabled === true || (cfg.test_only === true && !testMode)))) {
@@ -536,7 +541,7 @@
     }
     if (cfg && typeof cfg === 'object') { Object.keys(ui).forEach(function(k) { if (typeof cfg[k] === 'string' && cfg[k]) ui[k] = cfg[k]; }); applyUi(); }
     fabEl.style.display = '';
-  }).catch(function() { fabEl.style.display = ''; });
+  }).catch(function() { /* config unreachable: stay hidden */ });
   if (ON_PRODUCT_PAGE) {
     document.getElementById('guider-fab').classList.add('guider-pdp');
     const bw = document.getElementById('guider-bubble-wrap');
