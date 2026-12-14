@@ -278,6 +278,10 @@ const EN_FUNCTION_WORDS = /\b(i|i'm|im|you|your|do|does|did|have|has|want|need|l
 // never reach the reply either (only tool-returned URLs survive).
 const XBLOOM_RE = /x\s?-?bloom|[اإ]كس\s?بلوم/i;
 const FILTER_PRODUCT_RE = /فلتر|فلاتر|filter/i;
+// Uncached note for the same conversations: the playbook rule alone lost 4/4
+// regression runs of "xbloom, then V60: what do I need?" (the bot listed
+// "فلاتر مقاس 02" as a V60 need, from the playbook's own wording).
+const XBLOOM_NOTE = `☕ الزبون ذكر جهاز xbloom في هذي المحادثة (قرار صاحب المتجر): لا تذكر الفلاتر أبداً — لا فلاتر V60 ولا "مقاس 02" ولا ورق فلتر ولا أي فلتر من المتجر — حتى لو سأل عن V60 أو "وش أحتاج". لو طلب وصفة V60 أو أدواتها: أعطه الوصفة (البن، الطحن، الماء، الحرارة، الصبات) وأدوات التحضير بدون أي ذكر للفلاتر. لو سأل عن الفلاتر بنفسه: "فلاترنا للـV60 فقط، وجهاز xbloom له فلاتره الخاصة، تتوفر من xbloom."`;
 function mentionsXbloom(messages) {
   return (messages || []).some(m => m && typeof m.content === 'string' && XBLOOM_RE.test(m.content));
 }
@@ -2126,6 +2130,7 @@ async function chatWithTools(storeId, messages, sessionId, firstName, m, emit, p
     if (m) m.ab = { test: profile.experiment.id, arm: ab };
     if (ab === 'B') system.push({ type: 'text', text: profile.experiment.note });
   }
+  if (noFilters) system.push({ type: 'text', text: XBLOOM_NOTE });
   if (customerWritesEnglish(messages)) system.push({ type: 'text', text: ENGLISH_NOTE });
   if (canAskLogin) system.push({ type: 'text', text: LOGIN_NOTE });
   else if (loginCandidate && loginSeen && !mem) system.push({ type: 'text', text: LOGIN_SEEN_NOTE });
