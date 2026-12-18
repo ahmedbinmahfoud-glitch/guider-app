@@ -49,7 +49,11 @@ const srv = https.createServer({ key: fs.readFileSync('k.pem'), cert: fs.readFil
       }
       res.statusCode = 201; return res.end();
     }
-    if (req.method === 'PATCH') { db[t].filter(r => match(r, q)).forEach(r => Object.assign(r, body)); res.statusCode = 204; return res.end(); }
+    if (req.method === 'PATCH') {
+      const hit = db[t].filter(r => match(r, q)); hit.forEach(r => Object.assign(r, body));
+      if (String(req.headers.prefer || '').includes('return=representation')) return res.end(JSON.stringify(hit));
+      res.statusCode = 204; return res.end();
+    }
   });
 });
 // Fake Salla store info
@@ -578,12 +582,27 @@ srv.listen(8443, async () => {
     await hook({ id: 701, name: 'عود ملكي ١٠٠ مل', status: 'sale', is_available: true, price: { amount: 280 }, brand: { name: 'دار' }, categories: [{ id: 1, name: 'رجالي' }], description: 'يفتتح بالزعفران' });
     ok('enrich: a price-only change does not re-queue the product', kicks.length === 0);
     await hook({ id: 701, name: 'عود ملكي ١٠٠ مل', status: 'sale', is_available: true, price: { amount: 280 }, brand: { name: 'دار' }, categories: [{ id: 1, name: 'رجالي' }], description: 'بدون وصف' });
+    ok('enrich: a changed product waits for the sync (its webhook starts no run)', kicks.length === 0);
+    const sign = (job) => ({ ...job, sig: require('crypto').createHmac('sha256', 'guider-enrich:' + process.env.SALLA_PRIVATE_CLIENT_SECRET).update([job.store, job.chained ? 1 : 0, job.only_new ? 1 : 0, job.ts].join('|')).digest('hex') });
     ecalls.length = 0;
-    r = await call(h, 'POST', '/api/internal/enrich', {}, kicks[0].job);
+    await call(h, 'POST', '/api/internal/enrich', {}, sign({ store: '5151', chained: false, only_new: true, ts: Date.now() }));
     await new Promise(res => setTimeout(res, 50));
-    ok('enrich: a description change re-queues it; a second trigger within 2 min is skipped (lock)', kicks.length === 1 && ecalls.length === 0);
+    ok('enrich: a new-products run leaves changed products alone', ecalls.length === 0);
+    // A webhook burst: 12 triggers at once, 5 new products → 5 Claude calls.
+    for (let i = 0; i < 5; i++) db.products.push({ store_id: '5151', salla_product_id: 'burst' + i, name: 'عطر ' + i, status: 'sale', is_available: true, content_hash: 'h' + i, metadata: {}, removed_at: null });
+    ecalls.length = 0;
+    await Promise.all(Array.from({ length: 12 }, () => call(h, 'POST', '/api/internal/enrich', {}, sign({ store: '5151', chained: false, only_new: true, ts: Date.now() }))));
+    await new Promise(res => setTimeout(res, 300));
+    ok('enrich: a burst of 12 triggers enriches each product once (' + ecalls.length + ' calls for 5 products)', ecalls.length === 5);
+    const lockRow = db.alert_state.find(x => x.key === 'lock:enrich:5151');
+    ok('enrich: the lock is released when the queue is empty', lockRow && lockRow.updated_at.startsWith('1970'));
+    lockRow.updated_at = new Date().toISOString(); ecalls.length = 0;
+    await call(h, 'POST', '/api/internal/enrich', {}, sign({ store: '5151', chained: false, ts: Date.now() }));
+    await new Promise(res => setTimeout(res, 50));
+    ok('enrich: a run is skipped while another holds the lock', ecalls.length === 0);
+    db.products = db.products.filter(p => !String(p.salla_product_id).startsWith('burst'));
     const chained = { store: '5151', chained: true, ts: Date.now() };
-    chained.sig = require('crypto').createHmac('sha256', 'guider-enrich:' + process.env.SALLA_PRIVATE_CLIENT_SECRET).update(['5151', 1, chained.ts].join('|')).digest('hex');
+    chained.sig = require('crypto').createHmac('sha256', 'guider-enrich:' + process.env.SALLA_PRIVATE_CLIENT_SECRET).update(['5151', 1, 0, chained.ts].join('|')).digest('hex');
     r = await call(h, 'POST', '/api/internal/enrich', {}, chained);
     await new Promise(res => setTimeout(res, 50));
     ok('enrich: a chained run goes through the lock and re-enriches the changed product', r.status === 202 && ecalls.length === 1 && prod().metadata.enrich_hash === prod().content_hash);
@@ -592,22 +611,39 @@ srv.listen(8443, async () => {
     const byNote = await pc.search('5151', { query: 'زعفران' });
     ok('enrich: notes without a source are hidden from the bot and never matched', found.results[0] && found.results[0].notes_unverified === true &&
       found.results[0].notes.top.length === 0 && byNote.results.length === 0);
-    // Daily cap: 500 enriched today (any store) stops the run before Claude.
-    const filler = Array.from({ length: 500 }, (_, i) => ({ store_id: 'capfill', salla_product_id: 'c' + i, metadata: { enriched_at: new Date().toISOString() } }));
-    db.products.push(...filler);
+    // Daily cap: 500 Claude calls today (any store) stop the run before Claude,
+    // even when they went to one product.
+    db.salla_events.push({ store_id: 'capfill', event_type: 'catalog.enrich_batch', raw_payload: { calls: 500 }, created_at: new Date().toISOString() });
     await hook({ id: 702, name: 'مسك أبيض', status: 'sale', is_available: true, price: { amount: 90 }, description: 'مسك' });
     ecalls.length = 0; kicks.length = 0;
     const capJob = { store: '5151', chained: true, ts: Date.now() };
-    capJob.sig = require('crypto').createHmac('sha256', 'guider-enrich:' + process.env.SALLA_PRIVATE_CLIENT_SECRET).update(['5151', 1, capJob.ts].join('|')).digest('hex');
+    capJob.sig = require('crypto').createHmac('sha256', 'guider-enrich:' + process.env.SALLA_PRIVATE_CLIENT_SECRET).update(['5151', 1, 0, capJob.ts].join('|')).digest('hex');
     await call(h, 'POST', '/api/internal/enrich', {}, capJob);
     await new Promise(res => setTimeout(res, 50));
     ok('enrich: the daily cap of 500 stops the run with no Claude call and no hand-off', ecalls.length === 0 && kicks.length === 0 &&
       db.salla_events.filter(e => e.store_id === '5151' && e.event_type === 'catalog.enrich_done').at(-1).raw_payload.capped === true);
-    db.products = db.products.filter(p => p.store_id !== 'capfill');
+    db.salla_events = db.salla_events.filter(e => e.store_id !== 'capfill');
+    const done = db.salla_events.filter(e => e.store_id === '5151' && e.event_type === 'catalog.enrich_done');
+    ok('enrich: every run records its cost', done.length > 0 && done.every(e => typeof e.raw_payload.cost_usd === 'number'));
     kicks.length = 0;
     await call(h, 'POST', '/api/salla/webhook', { authorization: 'Bearer privatesecret' }, { event: 'product.updated', merchant: 'S1', data: { id: 2, name: 'روينزوري كيلو', status: 'sale', is_available: true, price: { amount: 99 } } });
     ok('enrich: coffee stores never trigger enrichment', kicks.length === 0);
     global.__guiderKickJob = null; global.fakeClaude = null;
+  }
+
+  // Spend alert counts enrichment, and fires over the fixed daily maximum.
+  {
+    const { createAlerts } = require(require('path').dirname(process.argv[2]) + '/../lib/alerts');
+    const day = n => new Date(Date.now() - n * 86400000).toISOString();
+    const run = async (chat, enrich) => {
+      const sent = []; const prev = global.__guiderTelegram; global.__guiderTelegram = async t => { sent.push(t); return true; };
+      const fake = async (m, p) => ({ ok: true, data: m !== 'GET' ? null : p.startsWith('/conversations?select=created_at') ? chat : p.includes('eq.catalog.enrich_done') ? enrich : [] });
+      await createAlerts(fake, { env: {} }).runChecks({ spend: true }); global.__guiderTelegram = prev; return sent.filter(t => t.includes('تكلفة Claude'));
+    };
+    const chat = [1, 2, 3, 4].map(n => ({ created_at: day(n), cost_usd: '1' }));
+    const enr = usd => [1, 2, 3, 4].map(n => ({ created_at: day(n), raw_payload: { cost_usd: usd } }));
+    const quiet = await run(chat, enr(1)), steady = await run(chat, enr(7));
+    ok('alerts: steady high spend with enrichment alerts over the daily maximum, normal spend is quiet', quiet.length === 0 && steady.length === 1 && steady[0].includes('8.00$') && steady[0].includes('7.00$'));
   }
 
   // Telegram alerts (lib/alerts.js)
