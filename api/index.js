@@ -1108,15 +1108,16 @@ async function syncAllStores() {
 }
 
 // Daily check of perfume stores: coverage of current metadata over visible,
-// available products (logged as ENRICH_COVERAGE_LOW below 95%), and a kick
-// in case a chain stopped (cap reached yesterday, Claude outage).
+// available products (logged as ENRICH_COVERAGE_LOW below 95%). It doesn't
+// start enrichment: the sync does when it finishes, which also resumes work
+// left by a cap or an outage. Mid-sync, rows still hold webhook data.
 async function enrichCoverage(storeIds) {
   const out = [];
   for (const id of storeIds) {
     if ((await storeProfile(String(id))).vertical !== 'perfume') continue;
     const c = await enricher.coverage(String(id));
     if (c && c.pct < 95) console.error('ENRICH_COVERAGE_LOW', id, c.pct + '%', c.done + '/' + c.total);
-    out.push({ storeId: id, ...(c || { error: 'coverage failed' }), kicked: await maybeEnrich(id) });
+    out.push({ storeId: id, ...(c || { error: 'coverage failed' }) });
   }
   return out;
 }
@@ -1179,25 +1180,34 @@ async function handleProductEvent(storeId, eventType, payload) {
       { removed_at: new Date().toISOString() });
     return;
   }
-  if (await upsertProducts([mapProduct(storeId, p)])) await maybeEnrich(storeId);
+  if (await upsertProducts([mapProduct(storeId, p)])) await maybeEnrich(storeId, true);
 }
 
 // Automatic perfume enrichment (approved 2026-12-03: Sonnet, cap 500/day).
-// After a sync or a product webhook, perfume stores hand the queue
-// (products_enrich_queue: new or changed products) to a signed
+// Two triggers hand the queue (products_enrich_queue) to a signed
 // /api/internal/enrich run, which enriches for ENRICH_CHUNK_MS, 6 at a time,
-// then hands off to the next run until the queue is empty or the cap is hit.
-// A lock event (catalog.enrich_running, 5 min) stops webhook bursts from
-// starting parallel chains; chained runs carry on through their own lock.
-const ENRICH_DAILY_CAP = Number(process.env.ENRICH_DAILY_CAP) || 500;
+// then hands off to the next run until the queue is empty or the cap is hit:
+//   end of a full sync   new and changed products
+//   product webhook      products never enriched only
+// Changed products wait for the sync because a Salla import fires several
+// webhooks per product, and the same product hashed from a webhook and from
+// the sync can differ, so each edit was paid for again and again
+// (2026-12-17: 236 edited products, 828 Claude calls in an hour).
+// One chain per store: the lock is an alert_state row taken with a single
+// conditional update, so a webhook burst can't start parallel chains that
+// enrich the same products. It expires after ENRICH_LOCK_MS if a run dies.
+// ENRICH_DAILY_CAP counts Claude calls; 0 turns automatic enrichment off.
+const ENRICH_DAILY_CAP = /^\d+$/.test((process.env.ENRICH_DAILY_CAP || '').trim()) ? Number(process.env.ENRICH_DAILY_CAP) : 500;
 const ENRICH_CHUNK_MS = 200000; // ≈ 140 products per run: a 500/day cap is ~4 hops (Vercel's loop limit, see SYNC_CHUNK_MS)
+const ENRICH_LOCK_MS = 5 * 60 * 1000; // longer than one run
 const ENRICH_PARALLEL = 6;
-async function maybeEnrich(storeId) {
+async function maybeEnrich(storeId, onlyNew = false) {
   if (stagingBlocked(null, 'auto enrich')) return false; // Claude spend; /api/admin/enrich still works by hand
   try {
+    if (!ENRICH_DAILY_CAP) return false;
     if ((await storeProfile(String(storeId))).vertical !== 'perfume') return false;
-    if (!await enricher.queueSize(String(storeId))) return false;
-    return await kickJob('/api/internal/enrich', { store: String(storeId), chained: false });
+    if (!await enricher.queueSize(String(storeId), onlyNew)) return false;
+    return await kickJob('/api/internal/enrich', { store: String(storeId), chained: false, only_new: onlyNew });
   } catch (err) {
     console.error('enrich trigger failed:', err.message);
     return false;
@@ -1205,7 +1215,7 @@ async function maybeEnrich(storeId) {
 }
 function enrichSignature(job) {
   const key = process.env.SALLA_PRIVATE_CLIENT_SECRET || process.env.SALLA_PRIVATE_WEBHOOK_SECRET || '';
-  return crypto.createHmac('sha256', 'guider-enrich:' + key).update([job.store, job.chained ? 1 : 0, job.ts].join('|')).digest('hex');
+  return crypto.createHmac('sha256', 'guider-enrich:' + key).update([job.store, job.chained ? 1 : 0, job.only_new ? 1 : 0, job.ts].join('|')).digest('hex');
 }
 function validEnrichJob(j) {
   if (!j || typeof j !== 'object' || typeof j.sig !== 'string' || !/^[0-9a-f]{64}$/.test(j.sig)) return false;
@@ -1214,29 +1224,41 @@ function validEnrichJob(j) {
   const expected = Buffer.from(enrichSignature(j), 'hex'), got = Buffer.from(j.sig, 'hex');
   return expected.length === got.length && crypto.timingSafeEqual(expected, got);
 }
+const enrichLockKey = store => `lock:enrich:${store}`;
+const EPOCH = '1970-01-01T00:00:00.000Z';
+async function takeEnrichLock(store) {
+  const key = enrichLockKey(store), now = Date.now();
+  await sb('POST', '/alert_state?on_conflict=key', [{ key, updated_at: EPOCH }], 'resolution=ignore-duplicates,return=minimal');
+  const r = await sb('PATCH', `/alert_state?key=eq.${encodeURIComponent(key)}&updated_at=lt.${encodeURIComponent(new Date(now - ENRICH_LOCK_MS).toISOString())}`,
+    { updated_at: new Date(now).toISOString() }, 'return=representation');
+  return r.ok && Array.isArray(r.data) && r.data.length === 1; // no answer → no spend
+}
+const setEnrichLock = (store, at) => sb('PATCH', `/alert_state?key=eq.${encodeURIComponent(enrichLockKey(store))}`, { updated_at: at }, 'return=minimal');
 async function runEnrichJob(j) {
-  const store = j.store;
+  const store = j.store, onlyNew = !!j.only_new;
   if (!j.chained) {
-    const since = new Date(Date.now() - 5 * 60 * 1000).toISOString(); // longer than one run (ENRICH_CHUNK_MS)
-    const lock = await sb('GET', `/salla_events?select=id&store_id=eq.${encodeURIComponent(store)}&event_type=eq.catalog.enrich_running&created_at=gte.${encodeURIComponent(since)}&limit=1`);
-    if (!lock.ok || (Array.isArray(lock.data) && lock.data.length)) return { store, skipped: 'running' };
-  }
-  await sb('POST', '/salla_events', { store_id: store, event_type: 'catalog.enrich_running', raw_payload: { chained: !!j.chained } }, 'return=minimal');
+    if (!await takeEnrichLock(store)) return { store, skipped: 'running' };
+  } else await setEnrichLock(store, new Date().toISOString()); // the chain already holds it
+  await sb('POST', '/salla_events', { store_id: store, event_type: 'catalog.enrich_running', raw_payload: { chained: !!j.chained, only_new: onlyNew } }, 'return=minimal');
   const t0 = Date.now();
-  let enriched = 0, failed = 0, capped = false, empty = false;
-  while (Date.now() - t0 < ENRICH_CHUNK_MS) {
-    const room = ENRICH_DAILY_CAP - await enricher.enrichedToday(ENRICH_DAILY_CAP);
-    if (room <= 0) { capped = true; break; }
-    const out = await enricher.enrichBatch(store, Math.min(ENRICH_PARALLEL, room), false);
-    if (!out.ok) { failed++; break; }
-    enriched += out.enriched; failed += out.failed;
-    if (!out.picked) { empty = true; break; }
-    if (out.failed === out.picked) break; // Claude or DB down: stop, the cron retries
+  let enriched = 0, failed = 0, cost = 0, capped = false, empty = false, handed = false;
+  try {
+    while (Date.now() - t0 < ENRICH_CHUNK_MS) {
+      const room = ENRICH_DAILY_CAP - await enricher.callsToday(ENRICH_DAILY_CAP);
+      if (room <= 0) { capped = true; break; }
+      const out = await enricher.enrichBatch(store, Math.min(ENRICH_PARALLEL, room), false, { onlyNew, reserve: n => enricher.reserveCalls(store, n) });
+      if (!out.ok) { failed++; break; }
+      enriched += out.enriched; failed += out.failed; cost += out.cost_usd;
+      if (!out.picked) { empty = true; break; }
+      if (out.failed === out.picked) break; // Claude or DB down: stop, the cron retries
+    }
+    const more = !capped && !empty && failed === 0 && await enricher.queueSize(store, onlyNew) > 0;
+    handed = more ? await kickJob('/api/internal/enrich', { store, chained: true, only_new: onlyNew }) : false;
+  } finally {
+    if (!handed) await setEnrichLock(store, EPOCH);
   }
-  const more = !capped && !empty && failed === 0 && await enricher.queueSize(store) > 0;
-  const handed = more ? await kickJob('/api/internal/enrich', { store, chained: true }) : false;
   await sb('POST', '/salla_events', { store_id: store, event_type: 'catalog.enrich_done',
-    raw_payload: { enriched, failed, capped, queue_empty: empty, handed_off: handed } }, 'return=minimal');
+    raw_payload: { enriched, failed, capped, queue_empty: empty, handed_off: handed, only_new: onlyNew, cost_usd: +cost.toFixed(6) } }, 'return=minimal');
   return { store, enriched, failed, capped, handed };
 }
 
@@ -1335,7 +1357,10 @@ const anthropic = new Anthropic({ apiKey: process.env.CLAUDE_API_KEY });
 const { createEnricher } = require('../lib/perfume-enrich');
 const { createAlerts } = require('../lib/alerts');
 const alerts = createAlerts((...x) => sb(...x));
-const enricher = createEnricher((...x) => sb(...x), anthropic, process.env.CLAUDE_MODEL || 'claude-sonnet-4-6');
+const enricher = createEnricher((...x) => sb(...x), anthropic, process.env.CLAUDE_MODEL || 'claude-sonnet-4-6', u => {
+  const p = PRICES[MODEL]; // defined below; read only when a call returns
+  return p ? ((u.input_tokens || 0) * p.in + (u.output_tokens || 0) * p.out + (u.cache_read_input_tokens || 0) * p.cache_read + (u.cache_creation_input_tokens || 0) * p.cache_write) / 1e6 : 0;
+});
 
 const SYSTEM_PROMPT = `أنت "أحمد" — مستشار قهوة من فريق دريب اون. باريستا حقيقي يفهم القهوة بعمق، وأذكى مساعد بيع. مهمتك الأولى مصلحة الزبون. البيع يجي طبيعياً لما الزبون يحس إنك في صفّه.
 
